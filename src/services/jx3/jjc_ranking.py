@@ -834,10 +834,17 @@ class JjcRankingService:
             if equipment_view is not None:
                 if ranking_result.get("explicit_tag") is True:
                     raise EquipmentSnapshotError("historical")
-                stats_payload.update(schema_version=2, equipment_source="local_win_v2", equipment_complete=True,
-                    equipment_view=copy.deepcopy(equipment_view), member_revision=equipment_view["member_revision"],
+                stats_payload.update(
+                    timestamp=ranking_timestamp,
+                    current_season=str(self.current_season),
+                    schema_version=2,
+                    equipment_source="local_win_v2",
+                    equipment_complete=True,
+                    equipment_view=copy.deepcopy(equipment_view),
+                    member_revision=equipment_view["member_revision"],
                     equipment_view_revision=equipment_view["equipment_view_revision"],
-                    kungfu_cache_scope=copy.deepcopy(equipment_view["scope"]))
+                    kungfu_cache_scope=copy.deepcopy(equipment_view["scope"]),
+                )
             summary_payload = self._build_summary_payload(stats_payload)
             detail_payloads = self._build_detail_payloads(stats)
             mongo_task = self._save_ranking_stats_to_mongo(
@@ -970,7 +977,12 @@ class JjcRankingService:
                     sync_request=sync_request,
                 )
             except Exception as exc:
-                logger.warning("保存竞技场统计到 Mongo 失败: timestamp={} error={}", timestamp, exc)
+                logger.warning(
+                    "保存竞技场统计到 Mongo 失败: timestamp={} error={} cause={!r}",
+                    timestamp,
+                    exc,
+                    exc.__cause__,
+                )
                 if summary_payload.get("equipment_source") == "local_win_v2" or isinstance(exc, EquipmentSnapshotError):
                     raise
 
