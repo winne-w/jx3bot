@@ -435,6 +435,10 @@ curl -X POST "https://qike.rickchen.cn/jx3bot/api/jjc/ranking-stats/synced-role-
 
 离线定向回归：`python -m unittest tests.test_jjc_ranking_history_repo tests.test_jjc_ranking_identity_evidence tests.test_tuilan_ranking_evidence_client tests.test_jjc_ranking_local_kungfu tests.test_jjc_kungfu_outcomes tests.test_jjc_ranking_verified_fallback_integration tests.test_jjc_ranking_local_history_view tests.test_jjc_data_center_navigation`。用Python3.9和开发解释器运行，fake测试不得外呼；真实Mongo仅显式本地27029随机测试库。测试状态与已复现基线失败见本change的test-plan/acceptance，不以方案review通过替代测试证据。
 
+部分对局排查先直接只读主表，避免使用可能触发水合迁移的缓存读取入口。分别核对detail/replay人数、请求与响应比赛ID、目标原定位及数字G；只有不完整记录时应为`evidence_incomplete`，其可见G仍须与其他完整见证判重。精确整数0/字符串`"0"`的缺失哨兵不能扩展为接受bool/浮点0/不同正数ID，B的0比赛ID局不授权，strict胜场与远程C不因此放宽。回源也缺第六人时保留真实原文，不补造玩家，不跳坏局改变最近10胜分母；重置seen队列仍可能命中旧缓存，不能当作源数据已修复。
+
+在线身份桥接只从原榜zone/server/game_role_id发起indicator，空role_info或返回错人须停止该角色的history桥接。旧同名画像、旧SK01及旧榜单连续出现不能替代原榜ID的强关联；不得用候选ID偷换原请求。2026-11-30逐人证据与剩余阻塞、发布验证见同change的`remaining12-evidence.md`、`remaining12-delivery.md`。此排查不重算历史结算榜，也不授权群消息。
+
 生成新统计后检查四态计数守恒：fresh+stale+local_history+unknown=total；缓存coverage=(fresh+stale)/total，总classification_coverage包含本地推断。API V2、omit_statistics、bootstrap、动态刷新/撤销/冻结回退应保留同份来源与样本时间；旧成员缺freshness显示缓存覆盖“未记录”，不能补fresh或从另一版本summary拼回。无合法display binding时心法可成功、装备unknown。QQ及网页明确“本地历史推断”，时间来自比赛observed_at，不用本轮读取时间冒充；内部身份凭证、定位与整包不得公开。
 
 核验本地阶段相对进入该阶段时不写权威jjc_kungfu、代次/token或同步水位，前置实时尝试合法预留另计。GET读取原结算榜前后内容及revision不变。覆盖数量按实际证据报告，不能把33人诊断样本当作全员恢复承诺。发布后核对HTTP业务成功、QQ连接和4个同步worker，不主动向群发送测试消息。

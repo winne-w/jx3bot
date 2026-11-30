@@ -1012,6 +1012,8 @@
 
 原始榜单game_role_id不变，只读证明成功可在本轮补充数字global_id；历史局部ID不能覆盖当前查询ID。已验证数字身份后，历史名字/服务器/role_id按该局自己的事实连接；历史别名不写入主画像或注册为当前查询入口。无有效当前display binding时心法仍可成功，但装备保持unknown。此阶段不写 `role_identities.jjc_kungfu`、`role_jjc_cache` 或刷新队列generation/token；前置实时尝试按既有协议进行的合法预留/发布另计。
 
+身份B把不完整原始记录与明确矛盾分开：已选候选内所有可见原定位数字G（含同场唯一连接到的详情G）均约束唯一性，部分记录不授权，其他完整一致见证才可授权；仅部分证据返回`evidence_incomplete`。原始replay的局部role_id整数0或字符串`"0"`为缺失哨兵；B中的详情/回放match_id为此哨兵时该局不得授权。不同正数、非法类型或显式ID/定位/区服/队伍矛盾仍阻断。独立候选查询仍使用原始replay.role_id索引与原窗口/预算/双读指纹，未新增无索引detail局部ID扫描或集合/字段/索引。最近10胜的完整3+3、6人回放与有效比赛ID要求保留；坏前缀不能跳过补第11胜。2026-11-30回源3场仍为5人，本轮未改主表或派生投影，详见change的`remaining12-evidence.md`。
+
 新完整成员集每范围 `kungfu_cache` 增加local_history及classification_coverage，满足fresh+stale+local_history+unknown=total；原coverage仍为(fresh+stale)/total。范围级classification_coverage统计found且合法心法成员占比，包含本地推断。三类healer/dps/tank计数加unknown保持人数守恒。旧快照缺local_history按0兼容，缺freshness的旧已知成员不补造fresh/unknown；无法由同一成员集还原缓存覆盖率时为null。公共V2统计由该view纯聚合，不能借另一版本外层summary填回。
 
 共享 `ranking_member_revision(scope, members)` 保持原rank/name/server/score/分类/数字身份/display定位基线；仅明确标记新契约或存在新增证据的成员追加实际存在的来源、时效、两类证据和fallback原因。旧文档hash不变。build_frozen_view、legacy context重建及schema校验复用该函数；equipment_view_revision继续绑定完整内部行元数据，来源或证据变化不能沿用旧派生缓存。

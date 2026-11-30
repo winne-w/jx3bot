@@ -127,19 +127,26 @@ class RankingIdentityEvidenceService:
                 if server != locator["server"]:
                     continue
                 gid = player_global_id(player, replay=True)
-                if gid is None:
-                    incomplete = True
-                    continue
                 # Every visible original role/server candidate participates in
                 # uniqueness, even when either roster is partial. Missing rows
                 # supply no proof and do not invent additional identities.
-                ids.add(gid)
+                if gid is not None:
+                    ids.add(gid)
                 connection = connect_replay_player(detail, player, gid, allow_incomplete=True)
                 detail_player = connection[1] if connection else {}
+                # A missing replay G must not erase a G explicitly present on
+                # the uniquely connected same-match detail row. This remains a
+                # candidate constraint, never an incomplete match's witness.
+                detail_gid = player_global_id(detail_player)
+                if detail_gid is not None:
+                    ids.add(detail_gid)
                 zones = {str(value).strip() for value in (player.get("zone"), detail_player.get("zone"))
                          if value not in (None, "")}
                 if zones and zones != {locator["zone"]}:
                     raise HistoryEvidenceError("identity_zone_unverified")
+                if gid is None:
+                    incomplete = True
+                    continue
                 if complete and zones != {locator["zone"]}:
                     raise HistoryEvidenceError("identity_zone_unverified")
                 if complete and name == locator["name"]:

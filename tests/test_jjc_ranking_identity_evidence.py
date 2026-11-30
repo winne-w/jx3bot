@@ -296,6 +296,59 @@ class IdentityEvidenceTests(unittest.IsolatedAsyncioTestCase):
             MEMBER, None, SCOPE, ANCHOR)
         self.assertEqual(result["reason"], "identity_ambiguous")
 
+    async def test_missing_replay_gid_keeps_unique_same_match_detail_gid_constraint(self):
+        for same_gid in (False, True):
+            for missing_gid in (None, "", "absent"):
+                for partial_rosters in (False, True):
+                    with self.subTest(same_gid=same_gid, missing_gid=missing_gid, partial=partial_rosters):
+                        row = document(2, stamp=19500)
+                        detail = row["data"]["detail"]
+                        replay = row["data"]["replay"]["data"]
+                        detail["team1"]["players_info"][0]["global_id"] = GID if same_gid else str(int(GID) + 20)
+                        self.assertEqual(detail["team1"]["players_info"][0]["role_id"], "")
+                        if missing_gid == "absent":
+                            replay["players"][0].pop("global_role_id")
+                        else:
+                            replay["players"][0]["global_role_id"] = missing_gid
+                        if partial_rosters:
+                            detail["team2"]["players_info"].pop()
+                            replay["players"].pop()
+                        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+                            MEMBER, None, SCOPE, ANCHOR)
+                        if same_gid:
+                            self.assertEqual(result["status"], "verified")
+                            self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
+                        else:
+                            self.assertEqual(result["reason"], "identity_ambiguous")
+
+    async def test_missing_replay_gid_still_checks_same_match_detail_zone(self):
+        row = document(2, stamp=19500)
+        row["data"]["replay"]["data"]["players"][0].pop("global_role_id")
+        detail_player = row["data"]["detail"]["team1"]["players_info"][0]
+        detail_player.update(global_id=GID, zone="双线区")
+        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "identity_zone_unverified")
+
+    async def test_missing_replay_gid_with_detail_gid_alone_never_authorizes(self):
+        row = document(2, stamp=19500)
+        row["data"]["replay"]["data"]["players"][0].pop("global_role_id")
+        row["data"]["detail"]["team1"]["players_info"][0]["global_id"] = GID
+        request = AsyncMock()
+        result = await RankingIdentityEvidenceService(Repo([row]), request=request).resolve(
+            MEMBER, None, SCOPE, ANCHOR, allow_remote=True)
+        self.assertEqual(result["reason"], "evidence_incomplete")
+        request.assert_not_awaited()
+
+    async def test_missing_replay_gid_does_not_relax_explicit_same_match_locator_conflict(self):
+        row = document(2, stamp=19500)
+        row["data"]["replay"]["data"]["players"][0].pop("global_role_id")
+        row["data"]["detail"]["team1"]["players_info"][0].update(
+            global_id=GID, role_id="999")
+        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
     async def test_partial_detail_numeric_locator_remains_constraint_when_replay_target_missing(self):
         for same_gid in (False, True):
             with self.subTest(same_gid=same_gid):
