@@ -137,6 +137,20 @@ class RankingVerifiedFallbackIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.local.resolve.assert_not_awaited()
                 self.assertEqual(client._request.await_count, 2)
 
+    async def test_display_history_retry_after_is_respected_on_both_entry_paths(self):
+        for canonical in (True, False):
+            with self.subTest(canonical=canonical):
+                self.setUp()
+                client, direct = self.install_display_client(
+                    {"code": 429, "retry_after": 400}, canonical=canonical)
+                await self.statistics(self.ranking())
+                self.assertEqual(NOW + 400, direct.cooldown_until)
+                before = client._request.await_count
+                with patch("src.services.jx3.jjc_ranking.time.time", return_value=NOW + 301):
+                    outcome = await self.service._query_ranking_live_without_publication(self.member, self.policy)
+                self.assertEqual("cooldown", outcome["status"])
+                self.assertEqual(before, client._request.await_count)
+
     async def test_pure_realtime_outcome_retains_display_history_auth_and_rate_flags(self):
         for failure, auth, limited in (({"code": 403, "message": "token expired"}, True, False),
                                         ({"code": 429}, False, True)):

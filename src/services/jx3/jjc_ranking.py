@@ -318,8 +318,12 @@ class JjcRankingService:
             control = control if isinstance(control, dict) else {}
             auth, rate_limited = bool(control.get("auth")), control.get("error_code") == "rate_limited"
             if auth or rate_limited:
+                delay = control.get("retry_after")
+                if type(delay) not in (int, float) or not math.isfinite(delay) or delay <= 0:
+                    delay = 300
+                delay = min(3600, max(300 if auth else 1, delay))
                 self.kungfu_query_service.cooldown_until = max(
-                    getattr(self.kungfu_query_service, "cooldown_until", 0), time.time() + 300)
+                    getattr(self.kungfu_query_service, "cooldown_until", 0), time.time() + delay)
             if control.get("error_code") in ("scope_mismatch", "scope_changed"):
                 return {"status": "scope_changed", "reason": "scope_mismatch"}
             data = evidence.get("indicator_data")
