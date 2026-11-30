@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from src.services.jx3 import jjc_ranking_equipment as policy
 from src.services.jx3.jjc_ranking import JjcRankingService
+from src.storage.mongo_repos.jjc_ranking_stats_repo import JjcRankingStatsRepo
 from src.plugins.jx3bot_handlers.jjc_ranking import register
 from tests.jjc_equipment_fixtures import SCOPE, CHECKED_AT, TIMESTAMP, MEMBER_REVISION, ten_member_golden
 from tests import test_status_monitor_jobs_admin_notification as jobs_fixtures
@@ -130,8 +131,39 @@ class RankingEquipmentGenerationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(task,"V2 save must expose its publication outcome")
             await task
         repo.publish_equipment_snapshot.assert_awaited_once()
+        published_ts, published_doc = repo.publish_equipment_snapshot.await_args.args[:2]
+        self.assertEqual(TIMESTAMP, published_ts)
+        self.assertEqual(TIMESTAMP, published_doc["timestamp"])
+        JjcRankingStatsRepo._validate_equipment_document(published_doc, published_ts)
         repo.save_snapshot.assert_not_awaited()
         compensation.assert_awaited_once()
+
+    async def test_tc27_v2_publication_document_validates_when_current_season_is_int(self):
+        int_scope = {**deepcopy(SCOPE), "season_id": "2027"}
+        view = policy.aggregate_equipment_view(
+            timestamp=TIMESTAMP,
+            scope=int_scope,
+            members=ten_member_golden(),
+            checked_at=CHECKED_AT,
+            completed_at=CHECKED_AT + 0.1,
+            member_revision=MEMBER_REVISION,
+        )
+        service = make_service(self.equipment)
+        object.__setattr__(service, "current_season", 2027)
+        repo = SimpleNamespace(
+            publish_equipment_snapshot=AsyncMock(return_value={"status": "published"}),
+            save_snapshot=AsyncMock(side_effect=AssertionError("legacy split writer forbidden for V2")),
+            get_latest_current_summary=AsyncMock(return_value=None),
+        )
+        with patch("src.services.jx3.jjc_ranking.JjcRankingStatsRepo", return_value=repo), patch.object(
+            JjcRankingService, "_enqueue_ranking_members_for_sync", new=AsyncMock()
+        ):
+            task = service.save_ranking_stats(self.ranking, view_stats(view), "测试周", payload={"equipment_view": view})
+            self.assertIsNotNone(task)
+            await task
+        published_ts, published_doc = repo.publish_equipment_snapshot.await_args.args[:2]
+        self.assertEqual("2027", published_doc["current_season"])
+        JjcRankingStatsRepo._validate_equipment_document(published_doc, published_ts)
 
     async def test_tc27_v2_publish_error_reaches_awaiting_caller(self):
         repo = SimpleNamespace(publish_equipment_snapshot=AsyncMock(side_effect=RuntimeError("synthetic-publish-failed")),
