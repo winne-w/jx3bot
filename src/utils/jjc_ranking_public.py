@@ -1,5 +1,43 @@
 """Bounded public historical evidence shared by all ranking readers."""
 import math
+from copy import deepcopy
+
+
+_EQUIPMENT_PACKET_FIELDS = ("source", "match_id", "match_time", "self_kungfu_id", "self_icon_id",
+    "team_ready", "equipment_state", "weapon_name", "weapon_quality", "weapon_icon")
+_EQUIPMENT_MATE_FIELDS = ("role_name", "server", "kungfu_id", "icon_id", "equipment_state",
+    "weapon_name", "weapon_quality", "weapon_icon")
+PUBLIC_EQUIPMENT_MEMBER_FIELDS = ("rank", "name", "server", "score", "kungfu", "kungfu_id", "lane",
+    "found", "binding_revision", "kungfu_source", "kungfu_freshness", "kungfu_acquisition", "kungfu_fallback_reason")
+
+
+def _scalars(value, fields):
+    if not isinstance(value, dict):
+        return {}
+    return {key: (int(value[key]) if isinstance(value[key], int) and not isinstance(value[key], bool)
+                  else deepcopy(value[key])) for key in fields if key in value
+            and (value[key] is None or isinstance(value[key], (str, int, float, bool)))
+            and (not isinstance(value[key], float) or math.isfinite(value[key]))}
+
+
+def public_local_win_packet(packet, *, personal=False):
+    """Shared V1/V2 nested boundary; personal packets never expose a team."""
+    if not isinstance(packet, dict):
+        return None
+    result = _scalars(packet, _EQUIPMENT_PACKET_FIELDS)
+    if positive_int(packet.get("match_id")) is not None:
+        result["match_id"] = str(packet["match_id"])
+    result["missing_reasons"] = _scalars(packet.get("missing_reasons") or {},
+        ("weapon", "icon", "teammate_kungfu", "binding"))
+    if personal or packet.get("source") == "personal_history_v1":
+        result.update(team_ready=False, teammates=[])
+        if packet.get("equipment_state") not in ("legendary", "purple"):
+            result.update(weapon_name=None, weapon_quality=None, weapon_icon=None)
+    else:
+        mates = packet.get("teammates")
+        result["teammates"] = [_scalars(mate, _EQUIPMENT_MATE_FIELDS)
+            for mate in (mates if isinstance(mates, list) else []) if isinstance(mate, dict)]
+    return result
 
 def positive_int(value):
     if isinstance(value, bool):

@@ -8,6 +8,7 @@ from src.domain.kungfu_catalog import KUNGFU_BY_ID
 from src.services.jx3.weapon_quality import is_jjc_legendary_weapon
 from src.utils.jjc_equipment_schema import content_revision, equipment_view_revision
 from src.utils.jjc_ranking_public import public_history_evidence as _public_history_evidence
+from src.utils.jjc_ranking_public import public_local_win_packet, PUBLIC_EQUIPMENT_MEMBER_FIELDS
 
 SOURCE = "local_win_v2"
 RANGES = {"top_50": 50, "top_100": 100, "top_200": 200, "top_1000": 1000}
@@ -242,10 +243,7 @@ def aggregate_equipment_view(*, timestamp, scope, members, checked_at, completed
 
 
 _VIEW_FIELDS = ("timestamp", "schema_version", "source", "scope", "member_revision", "equipment_view_revision", "equipment_policy_revision", "checked_at", "completed_at")
-_MEMBER_FIELDS = ("rank", "name", "server", "score", "kungfu", "kungfu_id", "lane", "found", "binding_revision",
-                  "kungfu_source", "kungfu_freshness", "kungfu_acquisition", "kungfu_fallback_reason")
-_PACKET_FIELDS = ("source", "match_id", "match_time", "self_kungfu_id", "self_icon_id", "team_ready", "equipment_state", "weapon_name", "weapon_quality", "weapon_icon")
-_MATE_FIELDS = ("role_name", "server", "kungfu_id", "icon_id", "equipment_state", "weapon_name", "weapon_quality", "weapon_icon")
+_MEMBER_FIELDS = PUBLIC_EQUIPMENT_MEMBER_FIELDS
 
 
 def _scalars(item, fields):
@@ -262,21 +260,12 @@ def public_equipment_view(view):
     result["members"] = []
     for m in view.get("members") or []:
         row = _scalars(m, _MEMBER_FIELDS)
-        if m.get("kungfu_freshness") == "local_history":
+        if m.get("kungfu_freshness") in ("local_history", "personal_history"):
             evidence = _public_history_evidence(m.get("kungfu_history_evidence"))
             if evidence is not None:
                 row["kungfu_history_evidence"] = evidence
-        packet = m.get("local_win_packet")
-        if isinstance(packet, dict):
-            public = _scalars(packet, _PACKET_FIELDS)
-            if positive_int(packet.get("match_id")) is not None:
-                # JSON numbers lose precision in browsers above 2**53 - 1.
-                public["match_id"] = str(packet["match_id"])
-            public["missing_reasons"] = _scalars(packet.get("missing_reasons") or {}, ("weapon", "icon", "teammate_kungfu", "binding"))
-            public["teammates"] = [_scalars(mate, _MATE_FIELDS) for mate in packet.get("teammates") or [] if isinstance(mate, dict)]
-            row["local_win_packet"] = public
-        else:
-            row["local_win_packet"] = None
+        row["local_win_packet"] = public_local_win_packet(m.get("local_win_packet"),
+            personal=m.get("kungfu_freshness") == "personal_history")
         if isinstance(m.get("equipment_status"), str):
             row["equipment_status"] = m["equipment_status"]
         result["members"].append(row)
@@ -298,6 +287,8 @@ def apply_revocations(view, revocations):
         for member in result["members"]:
             if member.get("rank") != instruction.get("rank") or member.get("binding_revision") != instruction.get("binding_revision"):
                 continue
+            if member.get("kungfu_freshness") == "personal_history" and instruction["reason"] == "binding_invalid":
+                continue
             packet = member.get("local_win_packet") or {"source": SOURCE, "teammates": []}
             packet.update(equipment_state="unknown", weapon_name=None, weapon_quality=None, weapon_icon=None,
                           missing_reasons={"binding": instruction["reason"]})
@@ -315,7 +306,7 @@ def kungfu_classification_statistics(members):
     fresh cache hit or an unknown classification. Such views keep cache coverage
     unavailable while still exposing the classification coverage we can derive.
     """
-    states = ("fresh", "stale", "local_history", "unknown")
+    states = ("fresh", "stale", "local_history", "personal_history", "unknown")
     counts = {state: 0 for state in states}
     classified = 0
     for member in members:

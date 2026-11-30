@@ -17,6 +17,7 @@ from nonebot import logger
 
 from src.infra.mongo import get_db as _get_db
 from src.utils.jjc_equipment_schema import content_revision, ranking_member_revision, RANKING_CLASSIFICATION_FIELDS
+from src.domain.jjc_personal_history import is_personal_history_member, personal_binding_revision
 from src.utils.jjc_equipment_schema import (
     MAX_SNAPSHOT_BSON_BYTES, RANGES, SOURCE, exact_legacy_guard, validate_equipment_view,
 )
@@ -311,7 +312,7 @@ class JjcRankingStatsRepo:
         frozen_fields = (
             "rank", "name", "server", "score", "kungfu", "kungfu_id", "lane", "found",
             "global_id", "display_identity_id", "identity_id", "display_locator",
-            "binding_revision", "display_scope", "kungfu_selected_source",
+            "binding_revision", "display_scope", "kungfu_selected_source", "local_win_packet",
             "game_role_id", "global_role_id", "role_id", "zone",
             "kungfu_acquisition", "kungfu_publish_version", "kungfu_verified_at",
             "kungfu_source", "kungfu_freshness", "kungfu_unknown_reason",
@@ -329,10 +330,13 @@ class JjcRankingStatsRepo:
                 if type(rank) is not int or not 0 < rank <= expected or rank in seen:
                     return context
                 seen.add(rank)
-                member["lane"] = doc.get("lane") if doc.get("lane") in ("healer", "dps") else "unknown"
+                personal = is_personal_history_member(member)
+                lanes = ("healer", "dps", "tank") if personal else ("healer", "dps")
+                member["lane"] = doc.get("lane") if doc.get("lane") in lanes else "unknown"
                 member.setdefault("kungfu", doc.get("kungfu") if member["lane"] != "unknown" else "未知")
-                member["binding_revision"] = content_revision({"scope": scope, **{key: member.get(key) for key in
-                    ("rank", "global_id", "display_identity_id", "identity_id", "display_locator")}})
+                member["binding_revision"] = (personal_binding_revision(member, scope) if personal else
+                    content_revision({"scope": scope, **{key: member.get(key) for key in
+                    ("rank", "global_id", "display_identity_id", "identity_id", "display_locator")}}))
                 members.append(member)
         if seen != set(range(1, expected+1)):
             return context

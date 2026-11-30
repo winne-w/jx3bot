@@ -7,6 +7,9 @@ import time
 import math
 from src.utils.jjc_equipment_work import BoundedEquipmentWork
 from src.utils.jjc_equipment_schema import ranking_member_revision
+from src.domain.jjc_personal_history import (
+    is_personal_history_member, validate_personal_member, personal_binding_revision,
+)
 
 from src.utils.jjc_equipment_read_diagnostics import report_equipment_read_failure
 
@@ -107,6 +110,7 @@ class JjcRankingEquipmentViewService:
         return self.dynamic_stats_repo if self._flag(self.enabled) else self.stats_repo
 
     async def _bindings(self, members):
+        members = [m for m in members if not is_personal_history_member(m)]
         ids = list(dict.fromkeys(self._identity_id(m) for m in members if self._identity_id(m)))
         docs = await self.identity_repo.get_equipment_bindings_by_ids(ids) if ids else []
         by_id = {str(doc["_id"]): doc for doc in docs}
@@ -130,12 +134,21 @@ class JjcRankingEquipmentViewService:
             rows = deepcopy(members)
             key = self._key(timestamp, scope, member_revision)
             now = self.clock()
-            for m in rows:
+            personal = [m for m in rows if is_personal_history_member(m)]
+            normal = [m for m in rows if not is_personal_history_member(m)]
+            for m in personal:
+                # This is a frozen source, not a successful current binding.
+                validate_personal_member(m, scope, now)
+                revision = personal_binding_revision(m, scope)
+                if m.get("binding_revision") not in (None, revision):
+                    raise ValueError("invalid_personal_binding_revision")
+                m["binding_revision"] = revision
+            for m in normal:
                 m.setdefault("binding_revision", content_revision({k: m.get(k) for k in
                     ("rank", "global_id", "display_identity_id", "identity_id", "display_locator")}))
-            bindings = await self._observe("binding_before", self._bindings(rows))
+            bindings = await self._observe("binding_before", self._bindings(normal))
             ids = []
-            for m in rows:
+            for m in normal:
                 if not bindings[m["rank"]]:
                     m.update(local_win_packet=None, equipment_status="binding_invalid")
                     self._revoke(key, scope, m, "binding_invalid")
@@ -164,7 +177,7 @@ class JjcRankingEquipmentViewService:
                             indexed.setdefault(gid, []).append(doc)
                             seen.add(gid)
             selected, hashes = {}, set()
-            for m in rows:
+            for m in normal:
                 if bindings[m["rank"]]:
                     result = validate_local_win(member=m, candidates=indexed.get(str(m["global_id"]), []), scope=scope, checked_at=now)
                     selected[m["rank"]] = result
@@ -172,7 +185,7 @@ class JjcRankingEquipmentViewService:
                         doc = by_match.get(result["packet"]["match_id"], {})
                         hashes.update(required_local_win_snapshot_hashes(m, doc))
             snapshots = await self._observe("snapshots", self.snapshot_repo.load_local_win_equipment_snapshots(sorted(hashes))) if hashes else {}
-            for m in rows:
+            for m in normal:
                 if not bindings[m["rank"]]:
                     continue
                 result = selected[m["rank"]]
@@ -185,8 +198,8 @@ class JjcRankingEquipmentViewService:
                 else:
                     self._revocations.get(key, {}).pop((m["rank"], m["binding_revision"]), None)
             # Recheck identity after match/snapshot awaits; never publish a role that changed in flight.
-            fresh = await self._observe("binding_after", self._bindings(rows))
-            for m in rows:
+            fresh = await self._observe("binding_after", self._bindings(normal))
+            for m in normal:
                 if not fresh[m["rank"]]:
                     m.update(local_win_packet=None, equipment_status="binding_invalid")
                     self._revoke(key, scope, m, "binding_invalid")
@@ -264,6 +277,9 @@ class JjcRankingEquipmentViewService:
         cached = self._cache.get(key)
         if cached and self.monotonic() - cached[0] < self.ttl:
             view = cached[1]
+            for member in context["members"]:
+                if is_personal_history_member(member):
+                    validate_personal_member(member, context["scope"], self.clock())
             bindings = await self._observe("binding_cached", self._bindings(context["members"]))
             if any(not good for good in bindings.values()):
                 cached = None

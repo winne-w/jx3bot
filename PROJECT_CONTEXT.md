@@ -196,6 +196,8 @@ JJC 大橙武以 `weapon_quality == 5`（接受字符串或整数）且武器名
 
 ### JJC 排名身份验证与本地心法兜底
 
+当前迭代 `jjc-ranking-personal-history-self-only` 处理剩余8人的个人展示。原榜同一行的 `personInfo.gameGlobalRoleId` / `globalId` 是 SK01 本人历史来源；不送入数字身份解析器。既有合法心法结果优先，只有两个身份/本地兜底开关均开启且原路径合法未知时，才进行独立本人 history 双读。`personal_history` 为独立第五态，缓存覆盖率仍只计 fresh/stale，分类覆盖率包含本人历史。新成员私有 `ranking_personal_history_evidence` 绑定原榜、scope/anchor、两次观察与本人 packet；不授权数字G、当前display绑定、权威缓存或队列写入。packet 为 `personal_history_v1`，只展示本人心法与最新胜场武器，队友固定为空，不因队友隐藏使全榜装备无效；个人武器缺失不回退旧局。normal成员保持原绑定及队友行为，V1/V2公开输出共用嵌套白名单，GET不外呼、不重写旧榜。运行预算、字段及撤销规则见 database-design/runbook 与 change；当前代码验证中，尚未部署。
+
 后续迭代`jjc-partial-match-target-kungfu`已按用户批准发布：原始部分对局继续按实际玩家保存，不补造第六人；已独立验证身份的目标，其同场身份连接、比赛类型/ID/时间、本人胜负及心法可信时，其他玩家缺行不阻断个人心法取样。目标自身缺失/不可靠或明确冲突仍未知，不跳坏票补第11胜。新推断recent_wins_v2/2在冻结/公开证据记录部分阵容样本数量，reader兼容v1/1（旧v1缺version也保留兼容），两个排名入口同步提示“含N场阵容资料不齐”。身份B/C授权与完整阵容事实保持独立校验。业务1e6bc57于2026-11-30 21:38+08部署，双版本各550项、生产组合239项（3Node skip、本地已测）、独立功能/安全review及HTTP/QQ/4worker验证通过；已安装代码威龙10胜10票隐龙诀，含275091118且部分计数1，原缺失33累计25可分类，旧24无回归、8缺桥仍未知。3原始源/旧榜/config守卫不变。此段优先于下文ca3264a阶段旧人数门槛；技术验收与撤销见`openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/`。回退行为必须保留v2 reader，不能让已发布新证据不可读。
 
 `JJC_RANKING_VERIFIED_IDENTITY_ENABLED` 与 `JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED` 默认均为 `0`，支持环境变量和私有 `runtime_config.json`；每轮统计开始冻结开关，配置改动后重启。只影响默认当前榜的新统计，显式历史 `tag` 保留兼容算法，GET 读取和后台刷新不会重写旧结算榜。历史结算榜重算须另行授权。

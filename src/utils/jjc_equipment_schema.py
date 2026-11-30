@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from bson import BSON
 from src.utils.jjc_equipment_work import BoundedEquipmentWork
 from src.utils.jjc_ranking_public import partial_roster_metadata
+from src.domain.jjc_personal_history import is_personal_history_member, validate_personal_member, personal_binding_revision
 
 SOURCE = "local_win_v2"
 MAX_SNAPSHOT_BSON_BYTES = 8 * 1024 * 1024
@@ -83,6 +84,7 @@ RANKING_CLASSIFICATION_FIELDS = (
     "classification_metadata_version", "kungfu_source", "kungfu_freshness",
     "kungfu_acquisition", "kungfu_fallback_reason", "ranking_identity_evidence",
     "kungfu_history_evidence",
+    "ranking_personal_history_evidence",
 )
 _RANKING_MEMBER_REVISION_FIELDS = (
     "rank", "name", "server", "score", "kungfu", "kungfu_id", "lane", "global_id",
@@ -92,9 +94,9 @@ _RANKING_MEMBER_REVISION_FIELDS = (
 
 def _has_classification_metadata(member):
     return (member.get("classification_metadata_version") == 1
-            or member.get("kungfu_freshness") == "local_history"
+            or member.get("kungfu_freshness") in ("local_history", "personal_history")
             or any(key in member for key in ("ranking_identity_evidence",
-                       "kungfu_history_evidence", "kungfu_fallback_reason")))
+                       "kungfu_history_evidence", "kungfu_fallback_reason", "ranking_personal_history_evidence")))
 
 
 def ranking_member_revision(scope, members):
@@ -144,6 +146,11 @@ def _validate_classification_metadata(row, scope, completed_at):
     if "classification_metadata_version" in row and (
             type(row["classification_metadata_version"]) is not int or row["classification_metadata_version"] != 1):
         raise ValueError("invalid_classification_version")
+    if is_personal_history_member(row):
+        validate_personal_member(row, scope, completed_at)
+        if row.get("binding_revision") != personal_binding_revision(row, scope):
+            raise ValueError("invalid_personal_binding_revision")
+        return
     if row.get("kungfu_freshness") != "local_history":
         return
     from src.domain.kungfu_catalog import KUNGFU_BY_ID
@@ -249,9 +256,11 @@ def validate_equipment_view(view):
         packet = row.get("local_win_packet")
         if packet is None:
             continue
-        if (not isinstance(packet, dict) or packet.get("source") != SOURCE
+        if (not isinstance(packet, dict) or packet.get("source") not in (SOURCE, "personal_history_v1")
                 or packet.get("equipment_state") not in ("legendary", "purple", "unknown")):
             raise ValueError("invalid_equipment_packet")
+        if packet.get("source") == "personal_history_v1" and not is_personal_history_member(row):
+            raise ValueError("invalid_personal_equipment_member")
         _field_limits(packet)
         if packet["equipment_state"] != "unknown":
             quality = packet.get("weapon_quality")

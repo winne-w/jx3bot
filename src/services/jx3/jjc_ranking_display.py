@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 from bson import ObjectId
 
 from src.domain.kungfu_catalog import KUNGFU_BY_ID
-from src.utils.jjc_ranking_public import public_history_evidence
+from src.domain.jjc_personal_history import is_personal_history_member
+from src.utils.jjc_ranking_public import public_history_evidence, public_local_win_packet, PUBLIC_EQUIPMENT_MEMBER_FIELDS
 from src.services.jx3.jjc_kungfu_policy import KungfuPolicy, positive_integer, valid_timestamp
 from src.utils.jjc_display_identity import (
     duplicate_player as _duplicate_player, indicator_identity,
@@ -185,13 +186,29 @@ def public_display_attempt(attempt: Any) -> Optional[Dict[str, Any]]:
 def public_display_member(member: Dict[str, Any]) -> Dict[str, Any]:
     # Keep the established public role fields; only the new internal binding is
     # private. Packet/attempt use explicit public schemas at every nesting level.
+    personal = is_personal_history_member(member)
     result = {key: deepcopy(value) for key, value in member.items()
               if key not in ("display_identity_id", "display_locator", "display_scope",
-                             "ranking_identity_evidence", "kungfu_history_evidence")}
-    if member.get("kungfu_freshness") == "local_history" and "kungfu_history_evidence" in member:
+                             "ranking_identity_evidence", "kungfu_history_evidence",
+                             "ranking_personal_history_evidence")}
+    if personal:
+        # Only this new source uses the narrow member contract. Existing V1
+        # members retain their compatibility fields, including legacy payloads.
+        result = _public_scalars(member, PUBLIC_EQUIPMENT_MEMBER_FIELDS)
+    if member.get("kungfu_freshness") in ("local_history", "personal_history") and "kungfu_history_evidence" in member:
         result["kungfu_history_evidence"] = public_history_evidence(member["kungfu_history_evidence"])
+    if "local_win_packet" in member:
+        result["local_win_packet"] = public_local_win_packet(member["local_win_packet"],
+            personal=personal)
+    if personal:
+        for key in ("global_id", "global_role_id", "person_id", "identity_id", "display_packet", "display_attempt"):
+            result.pop(key, None)
+        packet = result.get("local_win_packet") or {}
+        result.update(teammates=[], teammates_checked=False,
+            weapon_checked=packet.get("equipment_state") in ("legendary", "purple"),
+            **{key: packet.get(key) for key in ("weapon_name", "weapon_quality", "weapon_icon", "self_kungfu_id")})
     for key, project in (("display_packet", public_display_packet), ("display_attempt", public_display_attempt)):
-        if key in member:
+        if key in result:
             result[key] = project(member[key])
     return result
 

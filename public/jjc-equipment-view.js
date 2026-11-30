@@ -20,7 +20,8 @@
                 Object.assign(shown, {equipment_source: "local_win_v2", equipment_state: stateOf(member), weapon_name: known ? packet.weapon_name ?? null : null,
                     weapon_quality: known ? packet.weapon_quality ?? null : null, weapon_icon: known ? packet.weapon_icon ?? null : null,
                     self_kungfu_id: packet.self_kungfu_id ?? null, self_icon_id: packet.self_icon_id ?? null,
-                    teammates: clone(packet.teammates || []), weapon_checked: known, teammates_checked: packet.team_ready === true});
+                    teammates: packet.source === "personal_history_v1" ? [] : clone(packet.teammates || []), weapon_checked: known,
+                    teammates_checked: packet.source !== "personal_history_v1" && packet.team_ready === true});
                 return shown;
             });
     }
@@ -32,7 +33,7 @@
             purple_ranks: rows.filter(m => stateOf(m) === "purple").map(m => m.rank)};
     }
     function classificationStatistics(rows) {
-        const counts = {fresh: 0, stale: 0, local_history: 0, unknown: 0};
+        const counts = {fresh: 0, stale: 0, local_history: 0, personal_history: 0, unknown: 0};
         let known = 0;
         for (const row of rows) {
             // Public members come from the backend's canonical classification.
@@ -83,7 +84,8 @@
     function applies(view, instruction, member) {
         return instruction.timestamp === view.timestamp && instruction.member_revision === view.member_revision
             && canonical(instruction.scope) === canonical(view.scope) && member.rank === instruction.rank
-            && member.binding_revision === instruction.binding_revision;
+            && member.binding_revision === instruction.binding_revision
+            && !(member.kungfu_freshness === "personal_history" && instruction.reason === "binding_invalid");
     }
     function hasApplicableRevocations(view, instructions) {
         return Boolean(view && (instructions || []).some(instruction =>
@@ -95,7 +97,8 @@
         const next = clone(view);
         for (const instruction of instructions) for (const member of next.members || []) {
             if (!applies(next, instruction, member)) continue;
-            member.local_win_packet = {...(member.local_win_packet || {}), source: "local_win_v2", equipment_state: "unknown",
+            member.local_win_packet = {...(member.local_win_packet || {}),
+                source: member.local_win_packet?.source === "personal_history_v1" ? "personal_history_v1" : "local_win_v2", equipment_state: "unknown",
                 weapon_name: null, weapon_quality: null, weapon_icon: null, teammates: [],
                 self_kungfu_id: null, self_icon_id: null, match_id: null, match_time: null,
                 missing_reasons: {binding: instruction.reason}};
