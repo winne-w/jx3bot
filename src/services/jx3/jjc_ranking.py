@@ -485,13 +485,23 @@ class JjcRankingService:
                     "kungfu_unknown_reason": "classification_unavailable"}
 
     def _apply_personal_history_cooldown(self, round_context: Dict[str, Any]) -> None:
-        if not round_context.get("personal_history_stopped") or self.kungfu_query_service is None:
+        if self.kungfu_query_service is None:
+            return
+        # A timed-out owner can report a stop after its caller/round has left.
+        # The service deadline survives that context and must gate the old
+        # realtime path before the next round starts any network operation.
+        persistent = getattr(self.personal_history_service, "cooldown_until", 0)
+        if type(persistent) not in (int, float) or not math.isfinite(persistent):
+            persistent = 0
+        if not round_context.get("personal_history_stopped"):
+            self.kungfu_query_service.cooldown_until = max(
+                getattr(self.kungfu_query_service, "cooldown_until", 0), persistent)
             return
         until = round_context.get("personal_history_cooldown_until")
         if type(until) not in (int, float) or not math.isfinite(until):
             until = time.time() + 300
         self.kungfu_query_service.cooldown_until = max(
-            getattr(self.kungfu_query_service, "cooldown_until", 0), until)
+            getattr(self.kungfu_query_service, "cooldown_until", 0), persistent, until)
 
     async def _query_ranking_member_with_personal_fallback(
         self, member: Dict[str, Any], identity: Optional[Dict[str, Any]],

@@ -1,5 +1,6 @@
 """Ranking authority and query-control boundaries for personal-only history."""
 import copy
+import asyncio
 from contextlib import ExitStack
 from dataclasses import replace
 from types import SimpleNamespace
@@ -154,6 +155,35 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
     def test_personal_retry_after_deadline_is_preserved_across_clients(self):
         self.service._apply_personal_history_cooldown({"personal_history_stopped": True,
             "personal_history_cooldown_until": NOW + 400})
+        self.assertEqual(NOW + 400, self.service.kungfu_query_service.cooldown_until)
+
+    async def test_late_timeout_rate_limit_blocks_old_realtime_path_in_new_round(self):
+        from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
+        from tests.test_jjc_ranking_personal_history import (
+            FakeRepo, member, raw_row, SCOPE as scope, ANCHOR)
+        finish = asyncio.Event()
+        async def response(*args):
+            await finish.wait()
+            return {"code": 429, "retry_after": 400}
+        personal = RankingPersonalHistoryService(FakeRepo(), AsyncMock(side_effect=response),
+            clock=lambda: NOW, deadline_seconds=.5)
+        self.service = replace(self.service, personal_history_service=personal)
+        self.member, self.raw, self.anchor, self.policy = member(), raw_row(), ANCHOR, KungfuPolicy(scope)
+        self.old_result = dict(self.member, found=False, kungfu=None)
+        first = await self.lookup()
+        self.assertEqual(1, personal.request.await_count, first)
+        self.assertFalse(self.context.get("personal_history_stopped", False))
+        finish.set()
+        await asyncio.gather(*list(personal._owners))
+        self.assertEqual(NOW + 400, personal.cooldown_until)
+        self.context = {}
+        client = SimpleNamespace(query=AsyncMock())
+        self.service.kungfu_query_service.client = client
+        with patch("src.services.jx3.jjc_ranking.time.time", return_value=NOW + 301):
+            await self.service._query_ranking_member_with_personal_fallback(
+                self.member, None, self.policy, self.anchor, raw_player=self.raw, ranking_tag=48,
+                identity_enabled=True, fallback_enabled=True, round_context=self.context)
+        client.query.assert_not_awaited()
         self.assertEqual(NOW + 400, self.service.kungfu_query_service.cooldown_until)
 
     async def personal_statistics(self, equipment_enabled=1):
