@@ -264,6 +264,13 @@ class JjcMatchFactRepo:
                     contains_expression(team_b_kungfu_ids, "$team1"),
                 ]
             }
+            winner_side = filters.get("winner_side", "all")
+            if winner_side != "all":
+                # Filter orientations before every facet, including missing-score
+                # counts. A mirrored lineup then contributes just the winning
+                # orientation while its unique match still appears only once.
+                forward["$and"].append("$team1.won" if winner_side == "a" else "$team2.won")
+                reverse["$and"].append("$team2.won" if winner_side == "a" else "$team1.won")
             direction_candidate = {"$or": ["$_forward", "$_reverse"]}
         else:
             forward = {"$literal": False}

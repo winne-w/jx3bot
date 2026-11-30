@@ -225,6 +225,26 @@ class TestJjcMatchupFilterNormalization(unittest.TestCase):
         self.assertEqual(normalized.team_a_kungfu_ids, [10001, 10080, 10080])
         self.assertEqual(normalized.to_dict()["team_a_kungfu_ids"], [10001, 10080, 10080])
 
+    def test_winner_defaults_to_all_and_accepts_each_side_with_a_configuration(self) -> None:
+        self.assertEqual(self._normalize(self._request()).winner_side, "all")
+        for side in ("all", "a", "b"):
+            for configured_field in ("team_a_kungfu_ids", "team_b_kungfu_ids"):
+                with self.subTest(side=side, configured_field=configured_field):
+                    normalized = self._normalize(self._request(
+                        winner_side=side, **{configured_field: [10080]},
+                    ))
+                    self.assertEqual(normalized.to_dict()["winner_side"], side)
+
+    def test_rejects_invalid_winner_side_values_and_types(self) -> None:
+        for side in (None, True, False, 0, 1, 1.0, [], {}, "", "A", "team1", " all "):
+            with self.subTest(side=side), self.assertRaises(ValueError):
+                self._normalize(self._request(winner_side=side, team_a_kungfu_ids=[10080]))
+
+    def test_rejects_winner_filter_without_a_configuration(self) -> None:
+        for side in ("a", "b"):
+            with self.subTest(side=side), self.assertRaises(ValueError):
+                self._normalize(self._request(winner_side=side))
+
     def test_get_meta_returns_fresh_business_data_without_querying_repository(self) -> None:
         from src.services.jx3.jjc_matchup import JjcMatchupService
 
@@ -366,6 +386,7 @@ class TestJjcMatchupSearch(unittest.IsolatedAsyncioTestCase):
             "team_b_kungfu_ids": [10002, 10242],
             "page": 1,
             "page_size": 20,
+            "winner_side": "all",
         }
         self.assertEqual(repo.calls, [expected_filters])
         self.assertEqual(request["team_a_kungfu_ids"], [10080, 10001, 10080])

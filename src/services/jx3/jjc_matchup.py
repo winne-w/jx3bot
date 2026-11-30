@@ -29,6 +29,7 @@ class JjcMatchupFilters:
     team_b_kungfu_ids: List[int]
     page: int
     page_size: int
+    winner_side: str = "all"
 
     def to_dict(self) -> Dict[str, Any]:
         """Return a fresh dictionary suitable for repository calls and echoing."""
@@ -41,6 +42,7 @@ class JjcMatchupFilters:
             "team_b_kungfu_ids": list(self.team_b_kungfu_ids),
             "page": self.page,
             "page_size": self.page_size,
+            "winner_side": self.winner_side,
         }
 
 
@@ -106,15 +108,24 @@ class JjcMatchupService:
                 or page_size not in _SUPPORTED_PAGE_SIZES):
             raise ValueError("page_size must be one of {}".format(_SUPPORTED_PAGE_SIZES))
 
+        team_a_kungfu_ids = self._normalize_kungfu_ids(request, "team_a_kungfu_ids")
+        team_b_kungfu_ids = self._normalize_kungfu_ids(request, "team_b_kungfu_ids")
+        winner_side = request.get("winner_side", "all")
+        if not isinstance(winner_side, str) or winner_side not in ("all", "a", "b"):
+            raise ValueError("winner_side must be one of all, a, b")
+        if winner_side != "all" and not (team_a_kungfu_ids or team_b_kungfu_ids):
+            raise ValueError("winner_side requires at least one nonempty kungfu configuration")
+
         return JjcMatchupFilters(
             start_time=start_time,
             end_time=end_time,
             score_min=score_min,
             score_max=score_max,
-            team_a_kungfu_ids=self._normalize_kungfu_ids(request, "team_a_kungfu_ids"),
-            team_b_kungfu_ids=self._normalize_kungfu_ids(request, "team_b_kungfu_ids"),
+            team_a_kungfu_ids=team_a_kungfu_ids,
+            team_b_kungfu_ids=team_b_kungfu_ids,
             page=page,
             page_size=page_size,
+            winner_side=winner_side,
         )
 
     def get_meta(self) -> Dict[str, Any]:
