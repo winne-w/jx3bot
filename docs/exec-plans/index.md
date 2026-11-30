@@ -19,7 +19,7 @@
 
 ## Completed
 
-- `../../openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/tasks.md`: 部分对局按目标本人有效记录统计心法，1e6bc57已发布；双版本550、生产239含3Node skip、独立review和实际威龙10胜10票验证通过。保留原始/旧榜，v2 reader回退兼容，PR28不合并。
+- `../../openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/tasks.md`: 部分对局按目标本人有效记录统计心法，1e6bc57已发布；双版本550、生产239含3Node skip、独立review和实际威龙10胜10票验证通过。保留原始/旧榜，v2 reader回退兼容；PR28已被外部合并，本轮另提后续PR，执行者不合并。
 
 - `../../openspec/changes/archive/2026-11-30-jjc-matchup-winner-filter/tasks.md`: 心法对阵可选配置A/B获胜筛选；双版本测试、独立review及最小补丁线上API/UI验收通过，PR #25。
 
