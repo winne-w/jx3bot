@@ -8,8 +8,8 @@
 - [x] 独立方案 review。
 - [x] 后端与前端实现及行为测试。
 - [x] 主 agent 双版本集成测试132项及7项Chromium行为测试；独立功能及安全审查通过，问题已闭环。
-- [ ] 提交、最小补丁发布及线上验收，创建 PR。
-- [ ] 同步规格与交付记录。
+- [x] 提交0a59215、最小补丁发布及线上验收，创建 PR #25。
+- [x] 同步正式规格与交付记录，归档本change。
 
 ## Surprises & Discoveries
 工作区根目录无 Git；Git 元数据在 WSL。主仓库存在其他任务修改，独立 worktree 从最新 origin/main 73115e1 建立。openspec/AGENTS.md 不存在，以 PROJECT_CONTEXT.md 及 docs/PLANS.md 为准。
@@ -20,7 +20,7 @@
 winner_side 限定 all/a/b；无心法不允许定方向；双向样本按胜负裁剪方向；统计随筛选；交换时胜方跟随阵容。已有用户自主授权覆盖阶段确认流程。
 
 ## Outcomes & Retrospective
-待验证后记录。
+实现0a59215已部署，18次真实HTTP搜索验收通过，原窗口971场与旧默认结果完全一致；胜方A491/B548、镜像各68；4worker及配置守卫正常。真实Chrome页面完成URL恢复A、切换B、旧结果清空、条件统计文案验收。数据持续同步，后续页面计数493/561为更新后的实际值，不用旧固定窗口回执冒称快照永恒不变。PR https://github.com/winne-w/jx3bot/pull/25 已由用户合并，主agent已核对origin/main合并提交4462aff。139项每版本通过，独立功能与安全审查闭环；无关旧7个测试错误基线复现并单列。最小文件备份可回滚，无需迁移。
 
 ## Context and Orientation
 public/jjc-matchups.html 维护页面状态和 API 请求；src/services/jx3/jjc_matchup.py 校验请求并规范输出；src/storage/mongo_repos/jjc_match_fact_repo.py 在 Mongo 聚合事实。既有 router 统一包装无需改动。
