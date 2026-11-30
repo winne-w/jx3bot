@@ -8,7 +8,6 @@
 
 ## Active OpenSpec
 
-- `../../openspec/changes/jjc-partial-match-target-kungfu/tasks.md`: 用户批准部分对局逐人心法有效性口径，实施、测试、独立review与生产发布跟踪；原始记录与旧榜只读，PR28不合并。
 
 - `../../openspec/changes/jjc-ranking-payload-performance/tasks.md`: 已授权的排名bootstrap/条件轮询/有界缓存优化，测试review及补丁发布跟踪。
 
@@ -19,6 +18,8 @@
 - `../../openspec/changes/jjc-role-identity-recovery/tasks.md`: 角色查询 ID 最小修复的 TDD 操作计划；用户已批准，子agent开发/独立review闭环中，发布与线上验收待门禁通过。唯一计划位于 change，不在 active 下另建副本。
 
 ## Completed
+
+- `../../openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/tasks.md`: 部分对局按目标本人有效记录统计心法，1e6bc57已发布；双版本550、生产239含3Node skip、独立review和实际威龙10胜10票验证通过。保留原始/旧榜，v2 reader回退兼容，PR28不合并。
 
 - `../../openspec/changes/archive/2026-11-30-jjc-matchup-winner-filter/tasks.md`: 心法对阵可选配置A/B获胜筛选；双版本测试、独立review及最小补丁线上API/UI验收通过，PR #25。
 
