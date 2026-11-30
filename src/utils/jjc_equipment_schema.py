@@ -1,16 +1,76 @@
 """Pure equipment-view integrity and BSON equality primitives (no clients)."""
+from collections import OrderedDict
 from copy import deepcopy
 import hashlib
 import json
 import math
+import time
 from typing import Any, Dict
 from urllib.parse import urlsplit
 
 from bson import BSON
+from src.utils.jjc_equipment_work import BoundedEquipmentWork
 
 SOURCE = "local_win_v2"
 MAX_SNAPSHOT_BSON_BYTES = 8 * 1024 * 1024
 RANGES = {"top_50": 50, "top_100": 100, "top_200": 200, "top_1000": 1000}
+
+
+class ValidatedEquipmentViewCache:
+    """Bounded memo of stored V2 views that already passed full validation.
+
+    Entries are keyed by the stored document identity (timestamp, _id, claimed
+    view revision and member revision). A hit is only ever combined with a
+    fresh lightweight read of the same document, whose small metadata fields
+    are re-bound to the cached view on every use; the large view body is the
+    only thing not re-read or re-validated. Content with the same revision is
+    the same content by construction of ``equipment_view_revision``.
+    """
+
+    def __init__(self, max_entries=4, *, ttl=60, monotonic=time.monotonic):
+        if type(max_entries) is not int or max_entries <= 0:
+            raise ValueError("invalid_cache_size")
+        if not 0 < ttl <= 60:
+            raise ValueError("invalid_cache_ttl")
+        self.ttl, self.monotonic = ttl, monotonic
+        self.max_entries = max_entries
+        self._entries = OrderedDict()
+        self.work = BoundedEquipmentWork(max_pending=32)
+
+    @staticmethod
+    def key(document):
+        if not isinstance(document, dict) or "_id" not in document:
+            return None
+        # Keep BSON identity types distinct, and include the non-content view
+        # metadata (timestamps are deliberately excluded from content revision).
+        view = document.get("equipment_view") or {}
+        return (BSON.encode({"_id": document["_id"]}), document.get("timestamp"),
+                document.get("equipment_view_revision"), document.get("member_revision"),
+                content_revision({k: v for k, v in view.items() if k not in ("members", "ranges")}))
+
+    def get(self, document):
+        """Return the cached validated view (shared; callers must not mutate)."""
+        key = self.key(document)
+        if key is None or key not in self._entries:
+            return None
+        created, view = self._entries[key]
+        if self.monotonic() - created >= self.ttl:
+            self._entries.pop(key, None)
+            return None
+        self._entries.move_to_end(key)
+        return view
+
+    def put(self, document, view):
+        key = self.key(document)
+        if key is None:
+            return
+        self._entries[key] = (self.monotonic(), view)
+        self._entries.move_to_end(key)
+        while len(self._entries) > self.max_entries:
+            self._entries.popitem(last=False)
+
+    def clear(self):
+        self._entries.clear()
 
 
 def content_revision(value):

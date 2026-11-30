@@ -134,12 +134,13 @@ async def _equipment_mode(repo, timestamp: int, summary=None) -> bool:
     return bool(latest and latest.get("timestamp") == timestamp)
 
 
-async def _equipment_frozen(timestamp: int, expected_view_revision=None):
+async def _equipment_frozen(timestamp: int, expected_view_revision=None, *, omit_statistics=False):
     service = _equipment_service()
     if service is None:
         return None, _equipment_failure("read_failed")
     try:
-        payload = await service.read_frozen_snapshot(timestamp, expected_view_revision=expected_view_revision)
+        payload = await service.read_frozen_snapshot(timestamp, expected_view_revision=expected_view_revision,
+            **({"omit_statistics": True} if omit_statistics else {}))
         return payload, None
     except Exception as exc:
         logger.warning("JJC frozen equipment read failed: exception_type={}", type(exc).__name__)
@@ -307,6 +308,7 @@ async def get_ranking_stats(
     page_size: Optional[int] = Query(None, ge=1, le=100, description="list 模式分页大小"),
     with_meta: bool = Query(False, description="list 模式返回元数据列表"),
     equipment_contract: Optional[str] = Query(None),
+    omit_statistics: bool = Query(False),
 ) -> Any:
     action = action.strip().lower()
     if action in ("seasons", "season-history", "list"):
@@ -326,7 +328,7 @@ async def get_ranking_stats(
             stamp = _equipment_timestamp(timestamp)
             if stamp is None:
                 return _equipment_failure("invalid_timestamp")
-            payload, failure = await _equipment_frozen(stamp)
+            payload, failure = await _equipment_frozen(stamp, omit_statistics=omit_statistics is True)
             if failure is not None:
                 return failure
             return success_response(payload) if payload is not None else _equipment_failure("not_found")
@@ -885,8 +887,9 @@ async def get_ranking_stats_equipment_view(
     equipment_contract: Optional[str] = Query(None),
     expected_member_revision: Optional[str] = Query(None),
     expected_frozen_source: Optional[str] = Query(None),
+    expected_view_revision: Optional[str] = Query(None),
 ) -> Any:
-    allowed = {"timestamp", "equipment_contract", "expected_member_revision", "expected_frozen_source"}
+    allowed = {"timestamp", "equipment_contract", "expected_member_revision", "expected_frozen_source", "expected_view_revision"}
     pairs = list(request.query_params.multi_items())
     stamp = _equipment_timestamp(timestamp)
     if (set(request.query_params) - allowed or len(pairs) != len(set(request.query_params))
@@ -894,6 +897,8 @@ async def get_ranking_stats_equipment_view(
             or not isinstance(expected_member_revision, str) or not 0 < len(expected_member_revision) <= 128
             or not expected_member_revision.isascii()
             or any(not (ch.isalnum() or ch in "._:-") for ch in expected_member_revision)
+            or (expected_view_revision is not None and (len(expected_view_revision) != 64
+                or any(ch not in "0123456789abcdef" for ch in expected_view_revision)))
             or expected_frozen_source not in ("legacy_v1", "local_win_v2")):
         return _equipment_failure("invalid_params")
     # This gate precedes even optional service assembly and all repositories.
@@ -905,7 +910,8 @@ async def get_ranking_stats_equipment_view(
         return _equipment_failure("read_failed")
     try:
         result = await service.read_dynamic_view(timestamp=stamp,
-            expected_member_revision=expected_member_revision, expected_frozen_source=expected_frozen_source)
+            expected_member_revision=expected_member_revision, expected_frozen_source=expected_frozen_source,
+            **({"expected_view_revision": expected_view_revision} if expected_view_revision is not None else {}))
         return success_response(result)
     except Exception as exc:
         logger.warning("JJC whole-board equipment read failed: exception_type={}", type(exc).__name__)

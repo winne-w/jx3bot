@@ -6,7 +6,7 @@ import inspect
 from copy import deepcopy
 import datetime
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from bson import BSON, ObjectId
@@ -62,6 +62,8 @@ METADATA_CLEANUP_TIMEOUT = 0.1
 METADATA_MAX_SCAN_DOCUMENTS = 512
 METADATA_LEAN_BATCH_SIZE = 512
 METADATA_MAX_SCAN_BYTES = 32 * 1024 * 1024
+# Megabyte-scale bodies excluded from hot V2 fingerprint/qualification reads.
+_LIGHT_SUMMARY_PROJECTION = {"equipment_view.members": 0, "equipment_view.ranges": 0, "kungfu_statistics": 0}
 
 
 def _bounded_metadata_read(method):
@@ -78,6 +80,47 @@ def _bounded_metadata_read(method):
 class JjcRankingStatsRepo:
     db: Optional[AsyncIOMotorDatabase] = None
     suppress_errors: bool = True
+    # Opt-in memo of fully validated V2 views (ValidatedEquipmentViewCache).
+    # When set, hot V2 reads fetch only the small summary fields and re-bind
+    # them to the cached view instead of re-reading/re-validating megabytes.
+    view_cache: Optional[Any] = field(default=None, compare=False, hash=False, repr=False)
+
+    @staticmethod
+    def _validate_equipment_metadata(
+        document: Dict[str, Any], timestamp: int, *, allow_historical: bool = False,
+    ) -> None:
+        if (not isinstance(timestamp, int) or isinstance(timestamp, bool)
+                or not 0 < timestamp <= 9223372036854775807
+                or not isinstance(document, dict) or document.get("timestamp") != timestamp
+                or type(document.get("schema_version")) is not int or document["schema_version"] != 2
+                or document.get("equipment_complete") is not True
+                or document.get("equipment_source") != SOURCE):
+            raise ValueError("invalid_snapshot_metadata")
+        if document.get("ranking_display_kind") == "historical" and not allow_historical:
+            raise EquipmentSnapshotError("historical")
+        if document.get("ranking_display_kind") not in (("current", "historical") if allow_historical else ("current",)):
+            raise ValueError("invalid_snapshot_kind")
+
+    @staticmethod
+    def _validate_equipment_binding(document: Dict[str, Any], view: Dict[str, Any], timestamp: int) -> None:
+        if (view["timestamp"] != timestamp or document.get("equipment_view_revision") != view["equipment_view_revision"]
+                or document.get("member_revision") != view["member_revision"]
+                or document.get("current_season") != view["scope"]["season_id"]
+                or document.get("kungfu_cache_scope") != view["scope"]):
+            raise ValueError("invalid_snapshot_binding")
+
+    @classmethod
+    def _validate_cached_equipment_document(
+        cls, light: Dict[str, Any], view: Dict[str, Any], timestamp: int, *, allow_historical: bool = False,
+    ) -> None:
+        """Validate fresh small fields against an already fully validated view."""
+        try:
+            cls._validate_equipment_metadata(light, timestamp, allow_historical=allow_historical)
+            cls._validate_equipment_binding(light, view, timestamp)
+        except EquipmentSnapshotError:
+            raise
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            raise EquipmentSnapshotError("invalid_snapshot") from exc
 
     @staticmethod
     def _validate_equipment_document(
@@ -85,23 +128,9 @@ class JjcRankingStatsRepo:
         bson_size: Optional[int] = None,
     ) -> None:
         try:
-            if (not isinstance(timestamp, int) or isinstance(timestamp, bool)
-                    or not 0 < timestamp <= 9223372036854775807
-                    or not isinstance(document, dict) or document.get("timestamp") != timestamp
-                    or type(document.get("schema_version")) is not int or document["schema_version"] != 2
-                    or document.get("equipment_complete") is not True
-                    or document.get("equipment_source") != SOURCE):
-                raise ValueError("invalid_snapshot_metadata")
-            if document.get("ranking_display_kind") == "historical" and not allow_historical:
-                raise EquipmentSnapshotError("historical")
-            if document.get("ranking_display_kind") not in (("current", "historical") if allow_historical else ("current",)):
-                raise ValueError("invalid_snapshot_kind")
+            JjcRankingStatsRepo._validate_equipment_metadata(document, timestamp, allow_historical=allow_historical)
             view = validate_equipment_view(document.get("equipment_view"))
-            if (view["timestamp"] != timestamp or document.get("equipment_view_revision") != view["equipment_view_revision"]
-                    or document.get("member_revision") != view["member_revision"]
-                    or document.get("current_season") != view["scope"]["season_id"]
-                    or document.get("kungfu_cache_scope") != view["scope"]):
-                raise ValueError("invalid_snapshot_binding")
+            JjcRankingStatsRepo._validate_equipment_binding(document, view, timestamp)
             encoded_size = bson_size if bson_size is not None else len(BSON.encode(document))
             if encoded_size > MAX_SNAPSHOT_BSON_BYTES:
                 raise EquipmentSnapshotError("snapshot_too_large")
@@ -109,6 +138,32 @@ class JjcRankingStatsRepo:
             raise
         except (ValueError, TypeError, KeyError, OverflowError, InvalidDocument) as exc:
             raise EquipmentSnapshotError("invalid_snapshot") from exc
+
+    async def load_snapshot_fingerprint(self, timestamp: int) -> Optional[Dict[str, Any]]:
+        """Small summary fields only (no view/statistics bodies); ~KB per read."""
+        db = self.db if self.db is not None else _get_db()
+        return await db.jjc_ranking_stat_summaries.find_one(
+            {"timestamp": timestamp}, _LIGHT_SUMMARY_PROJECTION, max_time_ms=1500)
+
+    async def _load_cached_v2_view(self, collection, light: Dict[str, Any], timestamp: int, *,
+                                   allow_historical: bool, max_time_ms: int = 1500):
+        """Return (small_summary, validated_view) for a V2 light document.
+
+        Hit: re-bind fresh small fields to the cached view. Miss: read and fully
+        validate the complete document by _id, then remember its view.
+        Returns None when the document vanished between the two reads.
+        """
+        view = self.view_cache.get(light)
+        if view is not None:
+            self._validate_cached_equipment_document(light, view, timestamp, allow_historical=allow_historical)
+            return light, view
+        full = await collection.find_one({"_id": light["_id"]}, max_time_ms=max_time_ms)
+        if full is None:
+            return None
+        await self.view_cache.work.run(self._validate_equipment_document, full, timestamp, allow_historical=allow_historical)
+        self.view_cache.put(full, await self.view_cache.work.run(deepcopy, full["equipment_view"]))
+        small = {key: value for key, value in full.items() if key not in ("equipment_view", "kungfu_statistics")}
+        return small, full["equipment_view"]
 
     async def publish_equipment_snapshot(
         self, timestamp: int, summary_payload: Dict[str, Any], *,
@@ -203,10 +258,28 @@ class JjcRankingStatsRepo:
             raise EquipmentSnapshotError("version_mismatch")
         return deepcopy(document["equipment_view"])
 
+    @staticmethod
+    def _v2_context(timestamp, summary, view):
+        return {"timestamp": timestamp, "summary": deepcopy({k: v for k, v in summary.items()
+                    if k not in ("equipment_view", "kungfu_statistics")}), "complete": True,
+                "scope": deepcopy(view["scope"]), "ranking_display_kind": summary.get("ranking_display_kind"),
+                "frozen_source": SOURCE, "member_revision": view["member_revision"],
+                "members": deepcopy(view["members"]), "frozen_view": deepcopy(view)}
+
     async def load_frozen_equipment_context(self, timestamp: int) -> Optional[Dict[str, Any]]:
         """Strict same-document bootstrap; legacy rosters must prove completeness."""
         db = self.db if self.db is not None else _get_db()
-        summary = await db.jjc_ranking_stat_summaries.find_one({"timestamp": timestamp}, max_time_ms=1500)
+        collection = db.jjc_ranking_stat_summaries
+        if self.view_cache is not None:
+            summary = await collection.find_one({"timestamp": timestamp}, _LIGHT_SUMMARY_PROJECTION, max_time_ms=1500)
+            if summary is not None and summary.get("schema_version", 1) == 2:
+                loaded = await self._load_cached_v2_view(collection, summary, timestamp, allow_historical=True)
+                if loaded is None:
+                    return None
+                summary, view = loaded
+                return await self.view_cache.work.run(self._v2_context, timestamp, summary, view)
+            # Legacy consumers need the original statistics body.
+        summary = await collection.find_one({"timestamp": timestamp}, max_time_ms=1500)
         if summary is None:
             return None
         context = {"timestamp": timestamp, "summary": deepcopy(summary), "complete": False,
@@ -1043,8 +1116,12 @@ class JjcRankingStatsRepo:
             started = time.monotonic()
             # PyMongo find_one uses limit(-1): one batch and no server cursor
             # that would need a later killCursors within the cleanup budget.
-            doc = await db.jjc_ranking_stat_summaries.find_one(
-                query, sort=[("timestamp", -1)], max_time_ms=remaining_ms)
+            collection = db.jjc_ranking_stat_summaries
+            if self.view_cache is None:
+                doc = await collection.find_one(query, sort=[("timestamp", -1)], max_time_ms=remaining_ms)
+            else:
+                doc = await collection.find_one(query, _LIGHT_SUMMARY_PROJECTION,
+                    sort=[("timestamp", -1)], max_time_ms=remaining_ms)
             spent_io_ms += (time.monotonic() - started) * 1000
             if doc is None:
                 return None
@@ -1052,7 +1129,23 @@ class JjcRankingStatsRepo:
             readable = version == 1
             if version == 2:
                 try:
-                    self._validate_equipment_document(doc, doc.get("timestamp"))
+                    if self.view_cache is None:
+                        self._validate_equipment_document(doc, doc.get("timestamp"))
+                    else:
+                        remaining_full_ms = int(1500 - spent_io_ms)
+                        if remaining_full_ms <= 0:
+                            raise EquipmentSnapshotError("read_failed")
+                        full_started = time.monotonic()
+                        try:
+                            loaded = await self._load_cached_v2_view(collection, doc, doc.get("timestamp"),
+                                allow_historical=False, max_time_ms=remaining_full_ms)
+                        finally:
+                            spent_io_ms += (time.monotonic() - full_started) * 1000
+                        if spent_io_ms >= 1500:
+                            raise EquipmentSnapshotError("read_failed")
+                        if loaded is None:
+                            raise EquipmentSnapshotError("read_failed")
+                        doc, _ = loaded
                     readable = True
                 except EquipmentSnapshotError:
                     pass

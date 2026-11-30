@@ -205,3 +205,9 @@ python test_tuilan_match_history.py
 读服务使用专用 Mongo 连接和 singleflight，在原 1.5 秒 Mongo、2 秒 socket、8 秒构建、10 秒请求预算内完成整榜；超时或证据不一致时明确失败，不截断成员或丢弃异常证据。`JJC_EQUIPMENT_MONGO_HOST` 默认为空，仅在有明确部署需要时覆盖装备读连接的主机，凭据仍取部署配置。
 
 开启前必须完成主表派生字段回填、索引校验与全榜只读预检。字段、索引及回滚限制见 `docs/design-docs/database-design.md` 和 `docs/references/runbook.md`。方案与验证记录见 `openspec/changes/jjc-ranking-local-latest-match/`；独立提交包验证见其中 `submission.md`。
+
+### 排名读取性能协议
+
+`GET /api/jjc/ranking-stats?action=read&timestamp=<快照>&equipment_contract=2&omit_statistics=true` 对 V2 仅返回装备视图及元数据，不重复返回派生的 `kungfu_statistics`；旧请求仍返回完整统计，legacy仍保留原数据。页面从冻结视图重算展示及导出统计。
+
+`GET /api/jjc/ranking-stats/equipment-view` 可附加 `expected_view_revision=<64位小写hex>`。资格与绑定核验成功且版本相同返回 `unchanged:true,view:null,equipment_view_revision`，仍包含撤销和状态字段；无资格、退役、版本变化或错误不会伪装为未变。页面每30秒轮询，冻结bootstrap后首轮延迟30秒，隐藏/导出时暂停。

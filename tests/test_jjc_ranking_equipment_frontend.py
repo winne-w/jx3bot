@@ -288,7 +288,7 @@ for(const changes of [{visible:false},{tab:'peak-game'},{exporting:true},{timest
 }
 """)
 
-    def test_tc44_poller_one_request_manifest_constraints_and_fifteen_second_schedule(self):
+    def test_tc44_poller_one_request_manifest_constraints_and_thirty_second_schedule(self):
         self.node(POLLER+r"""
 let release;const s=setup({fetchView:request=>{s.requests.push(request);return new Promise(resolve=>{release=resolve;});}});
 s.poller.activate();await flush();s.poller.tick();s.poller.tick();await flush();
@@ -297,7 +297,7 @@ const request=s.requests[0];assert.equal(String(request.timestamp),String(f.view
 assert.equal(request.expected_member_revision,f.view.member_revision);
 assert.equal(request.expected_frozen_source,'local_win_v2');assert.ok(request.signal);
 release(response());await flush();assert.equal(s.applied.length,1);
-assert.deepEqual([...s.timers.values()].map(x=>x.delay),[15000]);
+assert.deepEqual([...s.timers.values()].map(x=>x.delay),[30000]);
 s.poller.suspend();assert.equal(s.timers.size,0);
 """)
 
@@ -318,16 +318,16 @@ assert.equal(String(s.requests.at(-1).timestamp),String(f.view.timestamp+1));
 s.poller.suspend();
 """)
 
-    def test_tc43_poller_failure_backoff_recovers_to_fifteen_seconds(self):
+    def test_tc43_poller_failure_backoff_recovers_to_thirty_seconds(self):
         self.node(POLLER+r"""
 let failures=2;const s=setup({fetchView:async request=>{s.requests.push(request);
  if(failures-->0)throw Error('synthetic local failure');return response();}});
 s.poller.activate();await flush();assert.equal(s.errors.length,1);
-assert.deepEqual([...s.timers.values()].map(x=>x.delay),[30000]);
+assert.deepEqual([...s.timers.values()].map(x=>x.delay),[60000]);
 await s.fire();assert.equal(s.errors.length,2);
 assert.deepEqual([...s.timers.values()].map(x=>x.delay),[60000]);
 await s.fire();assert.equal(s.applied.length,1);
-assert.deepEqual([...s.timers.values()].map(x=>x.delay),[15000]);
+assert.deepEqual([...s.timers.values()].map(x=>x.delay),[30000]);
 s.poller.suspend();
 """)
 
@@ -367,6 +367,75 @@ for(const mismatch of [{timestamp:instruction.timestamp+1},{scope:{...instructio
 assert.equal(api.hasApplicableRevocations(f.view,[]),false);
 assert.equal(api.hasApplicableRevocations(null,[instruction]),false);
 """)
+
+    def test_conditional_success_retains_view_reference_and_clears_failure(self):
+        self.node(r"""
+const state=initial();state.failed=true;
+const next=api.applyResponse(state,response(f.view,{view:null,unchanged:true,equipment_view_revision:f.view.equipment_view_revision}));
+assert.equal(next.failed,false);assert.equal(next.current,state.current);
+assert.equal(state.failed,true,'input state remains untouched');
+const wrong=api.applyResponse(state,response(f.view,{view:null,unchanged:true,equipment_view_revision:'other'}));
+assert.equal(wrong.failed,true);assert.deepEqual(wrong.current,state.current);
+""")
+
+    def test_conditional_success_still_applies_confirmed_revocations_and_manifest_changes(self):
+        self.node(r"""
+const instruction={timestamp:f.view.timestamp,scope:clone(f.view.scope),member_revision:f.view.member_revision,
+ rank:1,binding_revision:f.view.members[0].binding_revision,confirmed_at:f.view.completed_at+1,reason:'binding_invalid'};
+const next=api.applyResponse(initial(),response(f.view,{view:null,unchanged:true,
+ equipment_view_revision:f.view.equipment_view_revision,revocations:[instruction]}));
+assert.equal(api.equipmentStatistics(next.current,'all').top_50.equipment_metrics.L,1);
+const obsolete=api.applyResponse(initial(),response(f.view,{view:null,unchanged:true,
+ equipment_view_revision:f.view.equipment_view_revision,current_member_revision:'replacement'}));
+assert.equal(obsolete.reloadRequired,true);assert.equal(obsolete.current,null);
+""")
+
+    def test_poller_defers_complete_bootstrap_and_forwards_current_view_revision(self):
+        self.node(POLLER+r"""
+const s=setup();s.context.deferInitial=true;s.context.expected_view_revision=f.view.equipment_view_revision;
+s.poller.activate();await flush();assert.equal(s.requests.length,0);
+assert.deepEqual([...s.timers.values()].map(x=>x.delay),[30000]);
+await s.fire();assert.equal(s.requests.length,1);
+assert.equal(s.requests[0].expected_view_revision,f.view.equipment_view_revision);
+s.poller.suspend();
+""")
+
+    def test_suspended_deferred_bootstrap_cancels_before_first_fetch(self):
+        self.node(POLLER+r"""
+const s=setup();s.context.deferInitial=true;
+s.poller.activate();await flush();s.poller.suspend();
+assert.equal(s.timers.size,0);assert.equal(s.requests.length,0);
+s.context.deferInitial=false;s.poller.activate();await flush();assert.equal(s.requests.length,1);
+s.poller.suspend();
+""")
+
+
+    def test_actual_page_fetch_negotiates_only_explicit_conditional_capability_rejection(self):
+        html = (ROOT / 'public/jjc-ranking-stats.html').read_text()
+        fetch_source = html.split('fetchView: async ', 1)[1].split('            applyResponse: applyEquipmentResponse,', 1)[0].rstrip().removesuffix(',')
+        self.node(r"""
+const BASE_API='/api/jjc/ranking-stats',window={location:{origin:'https://fixture.invalid'}};
+let equipmentConditionalSupported=true,calls=[],queue=[];
+const reply=(status,message='success')=>({status,ok:status===200,
+ json:async()=>({status_code:status===200?0:1,status_msg:message,data:{marker:'complete'}})});
+const fetch=async url=>{calls.push(new URL(url));const next=queue.shift();if(next instanceof Error)throw next;return next;};
+const fetchView=eval('async '+f.fetch_source);
+const request={timestamp:123,expected_member_revision:'members',expected_frozen_source:'local_win_v2',expected_view_revision:'a'.repeat(64)};
+queue=[reply(400,'invalid_params'),reply(200)];
+assert.equal((await fetchView(request)).marker,'complete');
+assert.equal(calls.length,2);assert.ok(calls[0].searchParams.has('expected_view_revision'));
+assert.ok(!calls[1].searchParams.has('expected_view_revision'));assert.equal(equipmentConditionalSupported,false);
+queue=[reply(200)];await fetchView(request);assert.equal(calls.length,3);
+assert.ok(!calls[2].searchParams.has('expected_view_revision'),'loaded page retains compatibility');
+for(const response of [reply(400,'read_failed'),reply(503,'invalid_params'),reply(503,'read_failed'),new TypeError('network reset')]) {
+ equipmentConditionalSupported=true;calls=[];queue=[response];
+ await assert.rejects(()=>fetchView(request));
+ assert.equal(calls.length,1,'unrelated failures never retry immediately');assert.equal(equipmentConditionalSupported,true);
+}
+equipmentConditionalSupported=true;calls=[];queue=[reply(400,'invalid_params'),reply(400,'invalid_params')];
+await assert.rejects(()=>fetchView(request));assert.equal(calls.length,2,'negotiation retry is bounded to one');
+assert.equal(equipmentConditionalSupported,false);
+""", fetch_source=fetch_source)
 
 
 if __name__ == '__main__':

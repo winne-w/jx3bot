@@ -129,6 +129,7 @@ jjc_ranking_display_service = JjcRankingDisplayService(
 # Equipment reads own a lazy bounded pool; frozen compatibility reads use the
 # ordinary stats repository so disabling new aggregation never hides schema2.
 from src.infra.jjc_equipment_read_runtime import EquipmentReadRuntime
+from src.utils.jjc_equipment_schema import ValidatedEquipmentViewCache
 from src.services.jx3.jjc_ranking_equipment_view import JjcRankingEquipmentViewService
 
 jjc_equipment_read_runtime = EquipmentReadRuntime(
@@ -149,7 +150,7 @@ class _EquipmentReadDatabase:
 _equipment_db = _EquipmentReadDatabase()
 jjc_ranking_equipment_service = JjcRankingEquipmentViewService(
     stats_repo=JjcRankingStatsRepo(suppress_errors=False),
-    dynamic_stats_repo=JjcRankingStatsRepo(db=_equipment_db, suppress_errors=False),
+    dynamic_stats_repo=JjcRankingStatsRepo(db=_equipment_db, suppress_errors=False, view_cache=ValidatedEquipmentViewCache()),
     identity_repo=RoleIdentityRepo(db=_equipment_db),
     inspect_repo=JjcInspectRepo(db=_equipment_db, snapshot_repo=JjcMatchSnapshotRepo(db=_equipment_db), participant_repo=None),
     snapshot_repo=JjcMatchSnapshotRepo(db=_equipment_db),

@@ -8,6 +8,8 @@
 
 ## Active OpenSpec
 
+- `../../openspec/changes/jjc-ranking-payload-performance/tasks.md`: 已授权的排名bootstrap/条件轮询/有界缓存优化，测试review及补丁发布跟踪。
+
 - `../../openspec/changes/remove-kungfu-jx3api-fallback/tasks.md`: 移除推栏失败后的JX3API心法兜底；实现及验证记录见change。
 
 - `../../openspec/changes/jjc-ranking-kungfu-async-refresh/tasks.md`: 排名心法缓存优先与后台刷新；角色心法属性、独立队列与两步发布已实现并上线启用，TDD/独立审核通过，首轮预热及后续快照验收进行中。

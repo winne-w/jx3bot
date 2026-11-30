@@ -248,3 +248,11 @@ JjcRankingService已移除专用token/ticket/jjc_query_url/defget_get注入和�
 ### 全站模板图片与 HTTP 页面视觉统一（unify-visual-style，2026-11-26）
 
 全部 22 个活跃 QQ 图片模板（竞技排名合图及 8 拆分图、竞技/jjc、装备、奇遇、万宝楼、订阅列表、交易行、烟花、资历、百战及百战角色、副本、群帮助 `qun.html`）与全部 5 个 JJC 静态网页统一接入清爽现代浅色设计系统（`#F3F6FB` 云白底、`#FFFFFF` 纯白圆角卡、`#4F6EF7` 靛蓝主色、`tabular-nums` 等宽数字、统一 `【夏鸥】bot` 页脚）。QQ 模板复用 `templates/_partials/` 共享片段并显式开启 `{% autoescape true %}`，画布统一为 `width=760, height="ck"`（等效 `380px @2x` 移动端单列竖卡，输出 `1520px` 宽）；`src/infra/screenshot.py` 的 `jietu` 先设目标窄视口并等待 `<img>` 加载后再测 `scrollHeight`。`public/jjc-sync-queue.html` 接入 `jjc-site.css` 顶栏与标题区，但公开四页不暴露其导航入口。验证：`python -m unittest tests.test_visual_style_unification tests.test_jjc_data_center_navigation`。变更记录见 `openspec/changes/unify-visual-style/`；提交 `15577ad` 已于 2026-11-26 14:02+08 部署线上并验收通过。
+
+### JJC 排名读取性能
+
+V2 bootstrap支持显式`omit_statistics=true`省略重复统计；旧contract=2及legacy保持兼容。装备动态读支持`expected_view_revision`条件响应，资格与身份绑定每次验证；相同版本返回空view和unchanged，撤销/停用/退役/reload仍处理。前端30秒轮询，首轮冻结视图延迟，两个排名入口保持一致。
+
+专用读repo使用4条/最长60秒的已验证冻结视图LRU，热读projection排除members/ranges/statistics，重新绑定当前元数据；文档身份、revision及view时间元数据参与缓存键。公开bootstrap派生结果只保留2条并在新鲜上下文核验后使用。大对象验证/复制/投影通过有界线程任务执行（每owner最多4个实际任务），取消等待不提前释放真实线程槽，关闭排空后释放Mongo。单请求deadline覆盖IO和CPU等待。动态内容TTL上限60秒，仍核实前后资格和绑定。
+
+变更与验证见`openspec/changes/jjc-ranking-payload-performance/`；本次不改变Mongo持久化schema或运行配置。
