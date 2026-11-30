@@ -209,6 +209,26 @@ class IdentityEvidenceTests(unittest.IsolatedAsyncioTestCase):
         result = await RankingIdentityEvidenceService(Repo([row])).resolve(MEMBER, None, SCOPE, ANCHOR)
         self.assertEqual(result["status"], "verified")
 
+    async def test_local_identity_accepts_shared_descriptive_team_name(self):
+        row = document()
+        for player in row["data"]["replay"]["data"]["players"]:
+            player["team"] = "回放阵容队"
+        result = await RankingIdentityEvidenceService(Repo([row])).resolve(MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual("verified", result["status"])
+
+    async def test_remote_current_witness_accepts_shared_descriptive_team_name(self):
+        replay = replay_response([GID] + [str(200 + i) for i in range(5)], current=True)
+        for player in replay["data"]["players"]:
+            player["team"] = "回放阵容队"
+        request = AsyncMock(side_effect=[{"code": 0, "data": {"role_info": {
+            "role_id": "101", "zone": "电信区", "server": "旧服", "name": "旧名",
+            "global_role_id": "SK01-FIXTURE-IDENTITY"}}},
+            {"code": 0, "data": [{"match_id": 1, "start_time": 19001, "pvp_type": 3}]}, replay])
+        result = await RankingIdentityEvidenceService(Repo([]), request=request).resolve(
+            MEMBER, None, SCOPE, ANCHOR, allow_remote=True)
+        self.assertEqual("verified", result["status"])
+        self.assertEqual(3, request.await_count)
+
     async def test_remote_bridge_rejects_team_alias_conflict_before_more_replays(self):
         first = replay_response([GID] + [str(200 + i) for i in range(1, 6)])
         first["data"]["players"][0]["team_id"] = 2

@@ -312,6 +312,21 @@ class HistoryReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "ok")
         self.assertEqual(len(result["samples"]), 1)
 
+    async def test_shared_descriptive_team_name_is_not_a_side_declaration(self):
+        row = document()
+        for player in row["data"]["replay"]["data"]["players"]:
+            player["team"] = "回放阵容队"
+        result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual("ok", result["status"])
+        self.assertEqual(1, len(result["samples"]))
+
+    async def test_one_numeric_side_for_all_players_is_still_a_conflict(self):
+        row = document()
+        for player in row["data"]["replay"]["data"]["players"]:
+            player["team"] = "1"
+        result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual("evidence_conflict", result["reason"])
+
     async def test_absent_optional_replay_type_and_team_fields_remain_valid(self):
         row = document()
         replay = row["data"]["replay"]["data"]

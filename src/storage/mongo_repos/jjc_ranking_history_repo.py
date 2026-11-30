@@ -154,6 +154,28 @@ def connect_replay_player(detail: Dict[str, Any], replay_player: Dict[str, Any],
     return team, player
 
 
+def replay_team_labels(players):
+    """Read explicit sides without treating a shared descriptive team name as one.
+
+    Production replay rows can repeat the same nonnumeric team name for all six
+    players. That field is not a side declaration; detail remains authoritative.
+    Explicit side IDs and differing labels still require a consistent partition.
+    """
+    descriptions = [player.get("team") for player in players]
+    if (not any(player.get(key) not in (None, "") for player in players for key in ("team_id", "teamId"))
+            and all(isinstance(value, str) and value.strip() and not value.isdecimal() for value in descriptions)
+            and len(set(descriptions)) == 1):
+        return [None] * len(players)
+    labels = []
+    for player in players:
+        values = {str(player[key]) for key in ("team", "team_id", "teamId")
+                  if player.get(key) not in (None, "")}
+        if len(values) > 1:
+            raise HistoryEvidenceError("evidence_conflict")
+        labels.append(next(iter(values), None))
+    return labels
+
+
 def validate_replay_consistency(detail, replay):
     """Reject explicit raw type, identity or team contradictions within one match.
 
@@ -171,13 +193,7 @@ def validate_replay_consistency(detail, replay):
     known = [gid for gid in gids if gid is not None]
     if len(set(known)) != len(known):
         raise HistoryEvidenceError("evidence_conflict")
-    labels = []
-    for player in players:
-        values = {str(player[key]) for key in ("team", "team_id", "teamId")
-                  if player.get(key) not in (None, "")}
-        if len(values) > 1:
-            raise HistoryEvidenceError("evidence_conflict")
-        labels.append(next(iter(values), None))
+    labels = replay_team_labels(players)
     if any(label is not None for label in labels):
         if any(label is None for label in labels) or len(set(labels)) != 2:
             raise HistoryEvidenceError("evidence_conflict")
