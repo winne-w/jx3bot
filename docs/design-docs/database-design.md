@@ -48,6 +48,8 @@
 
 用途：每场 3v3 对局一条的统计读模型，由 `jjc_match_detail` 派生；`active=false` 为保留源水位的 tombstone，不参与查询。
 
+心法对阵查询的可选 `winner_side=all/a/b` 只在查询中组合现有 `team1/team2.won` 与心法匹配正反方向；先裁剪方向再计算缺分、统计和唯一对局分页。双向命中在指定胜方后只保留一个方向；all 保留原有行为。无需新增字段、索引或回填。
+
 读写归属：`src/storage/mongo_repos/jjc_match_fact_repo.py`；构建与投影由 `src/services/jx3/jjc_match_fact.py`、`match_detail_fact_projection.py` 负责。
 
 核心字段：`match_id`（int）、`match_time`（int Unix 秒）、`team1/team2`（三人心法 ID、组合键、分数和）、胜负字段、`game_score`/`score_avg`、`source_hash`、`source_cached_at`、`schema_version`、`active`、`invalid_reason`。

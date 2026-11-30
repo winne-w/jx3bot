@@ -274,6 +274,7 @@ def _load_singletons_module_with_constructor_spies() -> Any:
         CURRENT_SEASON_START="0",
         TOKEN="",
         TICKET="",
+        MONGO_URI="",
         API_URLS={
             "竞技查询": "",
             "竞技场时间查询": "",
@@ -287,6 +288,41 @@ def _load_singletons_module_with_constructor_spies() -> Any:
     )
     module_stubs = {
         "config": config_mod,
+        "src.domain.season": _stub_module(
+            "src.domain.season", parse_season_start_timestamp=lambda value: 0
+        ),
+        # Optional foreground/display/equipment assemblies are outside this
+        # test's shared fact-repository contract; keep construction isolated.
+        "src.infra.tuilan_foreground_client": _stub_module(
+            "src.infra.tuilan_foreground_client", TuilanForegroundClient=_NoopConstructor
+        ),
+        "src.infra.tuilan_kungfu_client": _stub_module(
+            "src.infra.tuilan_kungfu_client", TuilanKungfuClient=_NoopConstructor
+        ),
+        "src.services.jx3.jjc_kungfu_policy": _stub_module(
+            "src.services.jx3.jjc_kungfu_policy", policy_from_config=lambda: None
+        ),
+        "src.services.jx3.jjc_kungfu_refresh": _stub_module(
+            "src.services.jx3.jjc_kungfu_refresh", JjcKungfuRefreshService=_NoopConstructor
+        ),
+        "src.storage.mongo_repos.jjc_kungfu_refresh_repo": _stub_module(
+            "src.storage.mongo_repos.jjc_kungfu_refresh_repo", JjcKungfuRefreshRepo=_NoopConstructor
+        ),
+        "src.storage.mongo_repos.jjc_ranking_stats_repo": _stub_module(
+            "src.storage.mongo_repos.jjc_ranking_stats_repo", JjcRankingStatsRepo=_NoopConstructor
+        ),
+        "src.services.jx3.jjc_ranking_display": _stub_module(
+            "src.services.jx3.jjc_ranking_display", JjcRankingDisplayService=_NoopConstructor
+        ),
+        "src.infra.jjc_equipment_read_runtime": _stub_module(
+            "src.infra.jjc_equipment_read_runtime", EquipmentReadRuntime=_NoopConstructor
+        ),
+        "src.utils.jjc_equipment_schema": _stub_module(
+            "src.utils.jjc_equipment_schema", ValidatedEquipmentViewCache=_NoopConstructor
+        ),
+        "src.services.jx3.jjc_ranking_equipment_view": _stub_module(
+            "src.services.jx3.jjc_ranking_equipment_view", JjcRankingEquipmentViewService=_NoopConstructor
+        ),
         "jinja2": _stub_module(
             "jinja2",
             Environment=_NoopConstructor,
@@ -447,6 +483,7 @@ class TestJjcMatchupsRouter(unittest.IsolatedAsyncioTestCase):
             "score_max": 1_000_000,
             "team_a_kungfu_ids": [10080],
             "team_b_kungfu_ids": [10242],
+            "winner_side": "a",
         }
         request = _FakeRequest(payload)
 

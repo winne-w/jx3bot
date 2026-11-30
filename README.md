@@ -4,7 +4,7 @@ JX3Bot 是一个基于 NoneBot2 的剑网 3 QQ 机器人，运行在 OneBot V11 
 
 ## 当前能力
 
-- JJC 对阵统计页面：`/jx3/jjc-matchups.html`；接口 `GET /api/jjc/matchups/meta` 与 `POST /api/jjc/matchups/search` 支持最长 14 天、双方 0～3 个心法和平均游戏分区间，并分页展示客观对局数据。点击 `match_id` 复用既有详情接口查看装备与奇穴。
+- JJC 对阵统计页面：`/jx3/jjc-matchups.html`；接口 `GET /api/jjc/matchups/meta` 与 `POST /api/jjc/matchups/search` 支持最长 14 天、双方 0～3 个心法和平均游戏分区间，并分页展示客观对局数据。可选 `winner_side="all"|"a"|"b"`（省略为 `all`）按配置 A/B 获胜筛选，指定胜方须至少一侧选择心法；列表、总数、缺分数和统计采用同一筛选结果。统计是胜方筛选后的样本，不代表全部对局胜率。URL 保存筛选，交换配置时胜方跟随阵容，重置回全部。点击 `match_id` 复用既有详情接口查看装备与奇穴。
 
 - QQ 竞技排名支持 `竞技排名 tag=40`、`竞技排名统计 tag=40 缓存心法`、`竞排名 拆分 tag=40`；tag 为接口原始正整数，可与现有选项任意排序。指定时跳过时间标签接口和默认排行榜缓存，省略时沿用默认查询。历史排行榜的心法仍按现有统计逻辑获取。
 - QQ 群消息命令处理

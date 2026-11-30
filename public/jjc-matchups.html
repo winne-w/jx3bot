@@ -245,6 +245,7 @@
         .match-open-label { gap: 4px; color: var(--jx3-primary-ink); font-weight: 700; white-space: nowrap; }
         .match-open-label .ui-icon { width: 13px; height: 13px; }
         .pager { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 18px; }
+        .pager[hidden] { display: none; }
         .pager button { min-height: 36px; padding: 5px 12px; color: var(--jx3-primary-ink); border-color: rgba(148, 163, 184, 0.34); background: #fff; }
         .pager button:hover:not(:disabled) { border-color: rgba(79, 110, 247, 0.38); background: var(--jx3-primary-soft); }
 
@@ -447,6 +448,13 @@
                 <label class="field field-score">最高队伍平均游戏分（不含）
                     <input id="score-max" type="number" inputmode="numeric" min="0" max="1000000" placeholder="必填">
                 </label>
+                <label class="field field-score">胜方
+                    <select id="winner-side">
+                        <option value="all">全部对局</option>
+                        <option value="a">配置 A 获胜</option>
+                        <option value="b">配置 B 获胜</option>
+                    </select>
+                </label>
             </div>
 
             <div class="teams">
@@ -521,7 +529,7 @@
                     </span>
                     <h2 id="win-rate-title">胜率对比</h2>
                 </div>
-                <p class="rate-intro">胜率按方向样本计算，交换配置后会同步更新。</p>
+                <p id="statistics-scope" class="rate-intro">胜率按方向样本计算，交换配置后会同步更新。</p>
 
                 <article class="rate-team rate-team-a">
                     <div class="rate-team-head"><span class="rate-team-name">配置 A</span><strong id="stat-team-a" class="rate-value">—</strong></div>
@@ -607,6 +615,7 @@
             meta: FALLBACK_META,
             teamA: [],
             teamB: [],
+            winnerSide: "all",
             timeMode: "preset",
             selectedPreset: DEFAULT_PRESET_DAYS,
             startTime: null,
@@ -631,6 +640,8 @@
             endDate: document.getElementById("end-date"),
             scoreMin: document.getElementById("score-min"),
             scoreMax: document.getElementById("score-max"),
+            winnerSide: document.getElementById("winner-side"),
+            statisticsScope: document.getElementById("statistics-scope"),
             teamATags: document.getElementById("team-a-tags"),
             teamBTags: document.getElementById("team-b-tags"),
             teamASelect: document.getElementById("team-a-select"),
@@ -692,6 +703,7 @@
             state.scoreMax = scoreMax === null ? "" : scoreMax;
             state.teamA = readPositiveIds(params.getAll("team_a_kungfu_ids"));
             state.teamB = readPositiveIds(params.getAll("team_b_kungfu_ids"));
+            state.winnerSide = ["a", "b"].includes(params.get("winner_side")) ? params.get("winner_side") : "all";
             state.page = clampNumber(params.get("page"), 1, 100000) || 1;
             state.pageSize = clampNumber(params.get("page_size"), 1, 100) || 20;
             if (startTime && endTime) state.timeMode = "absolute";
@@ -707,6 +719,7 @@
             params.set("end_time", String(filters.end_time));
             params.set("score_min", String(filters.score_min));
             params.set("score_max", String(filters.score_max));
+            params.set("winner_side", filters.winner_side || "all");
             filters.team_a_kungfu_ids.forEach((id) => params.append("team_a_kungfu_ids", String(id)));
             filters.team_b_kungfu_ids.forEach((id) => params.append("team_b_kungfu_ids", String(id)));
             params.set("page", String(filters.page));
@@ -736,6 +749,7 @@
         function syncInputs() {
             elements.scoreMin.value = state.scoreMin;
             elements.scoreMax.value = state.scoreMax;
+            elements.winnerSide.value = state.winnerSide;
             if (state.timeMode === "absolute") {
                 elements.startDate.value = dateInputValueFromShanghai(state.startTime);
                 // 上海无 DST；结束时间是次日边界，固定减 24 小时可安全回显其前一天。
@@ -755,10 +769,13 @@
         }
 
         function updateSubmitState() {
-            const enabled = validScores();
+            const missingWinnerDirection = state.winnerSide !== "all" && !state.teamA.length && !state.teamB.length;
+            const enabled = validScores() && !missingWinnerDirection;
             elements.submit.disabled = !enabled;
             elements.submit.setAttribute("aria-disabled", String(!enabled));
-            if (!enabled) setMessage("请填写合法的最低和最高游戏分（最低值必须小于最高值）。");
+            if (missingWinnerDirection) setMessage("按胜方筛选时，请先选择至少一侧心法。", true);
+            else if (!enabled) setMessage("请填写合法的最低和最高游戏分（最低值必须小于最高值）。");
+            else if (elements.message.textContent === "按胜方筛选时，请先选择至少一侧心法。") setMessage("筛选已修改，请重新查询。");
         }
 
         function setMessage(text, isError) {
@@ -783,6 +800,7 @@
             invalidatePendingSearch();
             state.result = null;
             clearLoadingState();
+            resetStatistics();
         }
 
         function renderPresets() {
@@ -962,6 +980,7 @@
             select.disabled = !state.meta.kungfus.length || team.length >= 3;
             renderRateTeamIcons(isA ? elements.rateTeamAIcons : elements.rateTeamBIcons, team);
             renderKungfuPicker(which);
+            updateSubmitState();
         }
 
         function renderCatalog() {
@@ -1057,6 +1076,7 @@
         }
 
         function buildSearchPayload() {
+            if (state.winnerSide !== "all" && !state.teamA.length && !state.teamB.length) return null;
             const scoreMin = clampNumber(state.scoreMin, state.meta.limits.score_min, state.meta.limits.score_max);
             const scoreMax = clampNumber(state.scoreMax, state.meta.limits.score_min, state.meta.limits.score_max);
             if (scoreMin === null || scoreMax === null || scoreMin >= scoreMax) return null;
@@ -1090,6 +1110,7 @@
                 score_max: scoreMax,
                 team_a_kungfu_ids: state.teamA.slice(),
                 team_b_kungfu_ids: state.teamB.slice(),
+                winner_side: state.winnerSide,
                 page: state.page,
                 page_size: state.pageSize,
             };
@@ -1165,6 +1186,10 @@
         function renderStatistics(result) {
             const stats = result && result.statistics;
             if (!isValidStatistics(stats)) throw new Error("statistics_response_invalid");
+            const winnerSide = result.normalized_filters && result.normalized_filters.winner_side || "all";
+            elements.statisticsScope.textContent = winnerSide === "all"
+                ? "胜率按方向样本计算，交换配置后会同步更新。"
+                : `仅统计配置 ${winnerSide.toUpperCase()} 获胜的对局；筛选后胜率不代表总体胜率。`;
             document.getElementById("stat-match-count").textContent = stats.match_count;
             document.getElementById("stat-orientation-count").textContent = stats.orientation_sample_count;
             document.getElementById("stat-team-a").textContent = stats.team_a_win_rate === null ? "—" : `${stats.team_a_win_rate}%`;
@@ -1182,6 +1207,7 @@
         }
 
         function resetStatistics() {
+            elements.statisticsScope.textContent = "等待查询结果；胜率按当前筛选后的方向样本计算。";
             [
                 "stat-match-count",
                 "stat-orientation-count",
@@ -1258,6 +1284,9 @@
                 && filters.score_min < filters.score_max
                 && isPositiveIdList(filters.team_a_kungfu_ids)
                 && isPositiveIdList(filters.team_b_kungfu_ids)
+                && (filters.winner_side === undefined || ["all", "a", "b"].includes(filters.winner_side))
+                && (filters.winner_side === undefined || filters.winner_side === "all"
+                    || filters.team_a_kungfu_ids.length + filters.team_b_kungfu_ids.length > 0)
                 && isPositiveInteger(filters.page) && filters.page <= limits.max_page
                 && isPositiveInteger(filters.page_size) && pageSizes.includes(filters.page_size);
         }
@@ -1271,6 +1300,22 @@
             const hasMore = result.page < Math.ceil(result.total / result.page_size);
             if (result.has_more !== hasMore) return false;
             return hasReasonableNormalizedFilters(result.normalized_filters);
+        }
+
+        function matchesRequestedWinner(result, payload) {
+            const winnerSide = payload.winner_side || "all";
+            const returnedSide = result.normalized_filters && result.normalized_filters.winner_side || "all";
+            if (returnedSide !== winnerSide) return false;
+            if (winnerSide === "all") return true;
+            const stats = result.statistics;
+            if (stats.bidirectional_match_count !== 0 || stats.orientation_sample_count !== stats.match_count
+                || stats[`team_${winnerSide}_wins`] !== stats.match_count
+                || stats[`team_${winnerSide === "a" ? "b" : "a"}_wins`] !== 0) return false;
+            return result.items.every((item) => item.matched_orientations.length === 1
+                && item.team1.won !== item.team2.won
+                && (item.matched_orientations[0] === "forward"
+                    ? (winnerSide === "a" ? item.team1.won : item.team2.won)
+                    : (winnerSide === "a" ? item.team2.won : item.team1.won)));
         }
 
         function createUiIcon(name) {
@@ -1827,7 +1872,9 @@
             const serial = invalidatePendingSearch();
             const payload = preparedPayload || buildSearchPayload();
             if (!payload) {
-                const message = state.timeRangeError || "请填写有效时间范围与严格递增的分数范围。";
+                const message = state.winnerSide !== "all" && !state.teamA.length && !state.teamB.length
+                    ? "按胜方筛选时，请先选择至少一侧心法。"
+                    : state.timeRangeError || "请填写有效时间范围与严格递增的分数范围。";
                 setMessage(message, true);
                 state.result = null;
                 clearLoadingState(message);
@@ -1846,7 +1893,7 @@
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const result = unwrapResponse(await response.json());
                 if (serial !== state.requestSerial) return; // 较旧响应不可覆盖最新请求。
-                if (!isValidSearchResult(result)) throw new Error("search_response_invalid");
+                if (!isValidSearchResult(result) || !matchesRequestedWinner(result, payload)) throw new Error("search_response_invalid");
                 renderStatistics(result);
                 renderMatches(result);
                 state.result = result;
@@ -1857,6 +1904,7 @@
                 state.pageSize = normalized.page_size;
                 state.teamA = Array.isArray(normalized.team_a_kungfu_ids) ? normalized.team_a_kungfu_ids.slice() : state.teamA;
                 state.teamB = Array.isArray(normalized.team_b_kungfu_ids) ? normalized.team_b_kungfu_ids.slice() : state.teamB;
+                state.winnerSide = normalized.winner_side || "all";
                 syncInputs();
                 renderTeam("a");
                 renderTeam("b");
@@ -1880,6 +1928,7 @@
         function resetFilters() {
             state.teamA = [];
             state.teamB = [];
+            state.winnerSide = "all";
             state.timeMode = "preset";
             state.selectedPreset = DEFAULT_PRESET_DAYS;
             state.startTime = null;
@@ -1899,6 +1948,12 @@
         }
 
         function bindEvents() {
+            elements.winnerSide.addEventListener("change", () => {
+                state.winnerSide = elements.winnerSide.value;
+                markFiltersChanged();
+                setMessage("筛选已修改，请重新查询。");
+                updateSubmitState();
+            });
             elements.scoreMin.addEventListener("input", () => { state.scoreMin = elements.scoreMin.value; markFiltersChanged(); updateSubmitState(); });
             elements.scoreMax.addEventListener("input", () => { state.scoreMax = elements.scoreMax.value; markFiltersChanged(); updateSubmitState(); });
             [elements.startDate, elements.endDate].forEach((input) => input.addEventListener("change", () => {
@@ -1922,6 +1977,9 @@
                 menu.addEventListener("click", (event) => {
                     const option = event.target instanceof Element ? event.target.closest("[data-picker-id]") : null;
                     if (!option) return;
+                    // Rendering removes the clicked option; suppress the enclosing label's
+                    // default activation so it cannot reopen the picker trigger afterward.
+                    event.preventDefault();
                     addKungfu(which, option.dataset.pickerId);
                     menu.hidden = true;
                     trigger.setAttribute("aria-expanded", "false");
@@ -1936,8 +1994,10 @@
             });
             elements.swap.addEventListener("click", () => {
                 [state.teamA, state.teamB] = [state.teamB, state.teamA];
+                state.winnerSide = state.winnerSide === "a" ? "b" : state.winnerSide === "b" ? "a" : "all";
+                elements.winnerSide.value = state.winnerSide;
                 state.swapped = !state.swapped;
-                state.page = 1;
+                markFiltersChanged();
                 renderTeam("a");
                 renderTeam("b");
                 const payload = validScores() ? buildSearchPayload() : null;
