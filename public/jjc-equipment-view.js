@@ -31,6 +31,26 @@
             equipment_coverage: N ? (L + P) / N : null,
             purple_ranks: rows.filter(m => stateOf(m) === "purple").map(m => m.rank)};
     }
+    function classificationStatistics(rows) {
+        const counts = {fresh: 0, stale: 0, local_history: 0, unknown: 0};
+        let known = 0;
+        for (const row of rows) {
+            // Public members come from the backend's canonical classification.
+            // A missing legacy freshness is not a new cache hit or unknown role.
+            const classified = row.found === true && ["healer", "dps", "tank"].includes(row.lane)
+                && typeof row.kungfu === "string" && row.kungfu.trim().length > 0
+                && Number.isInteger(Number(row.kungfu_id)) && Number(row.kungfu_id) > 0;
+            if (classified) known++;
+            if (Object.prototype.hasOwnProperty.call(counts, row.kungfu_freshness)) {
+                counts[classified || row.kungfu_freshness === "unknown" ? row.kungfu_freshness : "unknown"]++;
+            }
+        }
+        const total = rows.length, recorded = Object.values(counts).reduce((a, b) => a + b, 0) === total;
+        const classification_coverage = total ? known / total : null;
+        return {kungfu_cache: {...counts, total,
+                    coverage: total && recorded ? (counts.fresh + counts.stale) / total : null,
+                    classification_coverage}, classification_coverage};
+    }
     function equipmentStatistics(view, mode = "all") {
         if (!view) return {};
         const stats = {};
@@ -39,10 +59,9 @@
             const scores = rows.map(m => m.score).filter(n => typeof n === "number" && Number.isFinite(n));
             const result = {equipment_source: "local_win_v2", equipment_view_revision: view.equipment_view_revision,
                 equipment_metrics: counts, source_equipment_metrics: metrics(all), purple_ranks: counts.purple_ranks,
-                total_players: rows.length, unknown_members: rows.filter(m => !["healer", "dps"].includes(m.lane)),
-                kungfu_cache: {coverage: all.length ? all.filter(m => ["healer", "dps"].includes(m.lane)).length / all.length : null,
-                    unknown: all.filter(m => !["healer", "dps"].includes(m.lane)).length}};
-            for (const lane of ["healer", "dps"]) {
+                total_players: rows.length, unknown_members: rows.filter(m => !["healer", "dps", "tank"].includes(m.lane)),
+                ...classificationStatistics(rows)};
+            for (const lane of ["healer", "dps", "tank"]) {
                 const groups = {};
                 for (const row of rows.filter(m => m.lane === lane)) (groups[row.kungfu || "未知"] ||= []).push(row);
                 const names = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length || groups[a][0].rank - groups[b][0].rank);
@@ -54,7 +73,9 @@
                     equipment_metrics: Object.fromEntries(names.map(k => [k, metrics(groups[k])])),
                     legendary_count_map: Object.fromEntries(names.map(k => [k, metrics(groups[k]).L]))};
             }
-            result.total_valid_count = result.healer.valid_count + result.dps.valid_count;
+            result.total_valid_count = result.healer.valid_count + result.dps.valid_count + result.tank.valid_count;
+            result.invalid_count = result.unknown_members.length;
+            result.unclassified_count = 0;
             stats[key] = result;
         }
         return stats;

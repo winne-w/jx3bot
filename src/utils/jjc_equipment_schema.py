@@ -78,6 +78,40 @@ def content_revision(value):
                                     separators=(",", ":"), allow_nan=False, default=str).encode()).hexdigest()
 
 
+RANKING_CLASSIFICATION_FIELDS = (
+    "classification_metadata_version", "kungfu_source", "kungfu_freshness",
+    "kungfu_acquisition", "kungfu_fallback_reason", "ranking_identity_evidence",
+    "kungfu_history_evidence",
+)
+_RANKING_MEMBER_REVISION_FIELDS = (
+    "rank", "name", "server", "score", "kungfu", "kungfu_id", "lane", "global_id",
+    "display_identity_id", "identity_id", "display_locator",
+)
+
+
+def _has_classification_metadata(member):
+    return (member.get("classification_metadata_version") == 1
+            or member.get("kungfu_freshness") == "local_history"
+            or any(key in member for key in ("ranking_identity_evidence",
+                       "kungfu_history_evidence", "kungfu_fallback_reason")))
+
+
+def ranking_member_revision(scope, members):
+    """Bind new classification evidence without changing legacy fingerprints.
+
+    Earlier documents already carried source/freshness fields which were not
+    included in their member revision. Only an explicit version or new evidence
+    opts a row into the extended contract; missing fields are never added as null.
+    """
+    rows = []
+    for member in members:
+        row = {key: member.get(key) for key in _RANKING_MEMBER_REVISION_FIELDS}
+        if _has_classification_metadata(member):
+            row.update({key: deepcopy(member[key]) for key in RANKING_CLASSIFICATION_FIELDS if key in member})
+        rows.append(row)
+    return content_revision({"scope": scope, "members": rows})
+
+
 def equipment_view_revision(view):
     rows = [{k: v for k, v in m.items() if k not in
              ("weapon_name", "weapon_quality", "weapon_icon", "teammates")}
@@ -94,6 +128,53 @@ def _positive(value):
 
 def _time(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+
+
+def _history_match_id(value):
+    if _positive(value):
+        return int(value)
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 19:
+        integer = int(value)
+        return integer if _positive(integer) else None
+    return None
+
+
+def _validate_classification_metadata(row, scope, completed_at):
+    if "classification_metadata_version" in row and (
+            type(row["classification_metadata_version"]) is not int or row["classification_metadata_version"] != 1):
+        raise ValueError("invalid_classification_version")
+    if row.get("kungfu_freshness") != "local_history":
+        return
+    from src.domain.kungfu_catalog import KUNGFU_BY_ID
+
+    kungfu_id = row.get("kungfu_id")
+    spec = KUNGFU_BY_ID.get(kungfu_id) if _positive(kungfu_id) else None
+    evidence = row.get("kungfu_history_evidence")
+    if (row.get("found") is not True or spec is None or row.get("kungfu") != spec.name
+            or row.get("lane") != spec.category or row.get("kungfu_source") != "local_match_history"
+            or row.get("kungfu_acquisition") != "local" or row.get("kungfu_verified_at") is not None
+            or row.get("kungfu_publish_version") is not None or not isinstance(evidence, dict)):
+        raise ValueError("invalid_local_history_classification")
+    if evidence.get("algorithm") != "recent_wins_v1" or evidence.get("scope") != scope:
+        raise ValueError("invalid_local_history_scope")
+    times = [evidence.get(key) for key in ("window_start", "window_end", "observed_at")]
+    if (not all(_time(value) for value in times)
+            or not scope["season_start"] <= times[0] <= times[2] <= times[1] <= completed_at):
+        raise ValueError("invalid_local_history_time")
+    samples, winning = evidence.get("sample_count"), evidence.get("winning_count")
+    if (type(samples) is not int or type(winning) is not int
+            or not 3 <= winning <= samples <= 10 or winning * 2 <= samples):
+        raise ValueError("invalid_local_history_samples")
+    match_ids = evidence.get("match_ids")
+    if not isinstance(match_ids, list) or len(match_ids) != samples:
+        raise ValueError("invalid_local_history_samples")
+    parsed = [_history_match_id(value) for value in match_ids]
+    if any(value is None for value in parsed) or len(set(parsed)) != len(parsed):
+        raise ValueError("invalid_local_history_samples")
+    for proof in (evidence, row.get("ranking_identity_evidence")):
+        if isinstance(proof, dict) and proof.get("global_id") is not None:
+            if str(proof["global_id"]) != str(row.get("global_id")):
+                raise ValueError("invalid_local_history_identity")
 
 
 def _text(value, maximum=256):
@@ -152,6 +233,7 @@ def validate_equipment_view(view):
             raise ValueError("invalid_equipment_member")
         ranks.append(row["rank"])
         _field_limits(row)
+        _validate_classification_metadata(row, scope, view["completed_at"])
         packet = row.get("local_win_packet")
         if packet is None:
             continue
@@ -178,6 +260,9 @@ def validate_equipment_view(view):
             _field_limits(mate)
     if len(set(ranks)) != len(ranks) or ranks != sorted(ranks):
         raise ValueError("invalid_equipment_ranks")
+    if (any(_has_classification_metadata(row) for row in rows)
+            and view["member_revision"] != ranking_member_revision(scope, rows)):
+        raise ValueError("invalid_classification_revision")
     expected_ranges = {}
     for key, ceiling in RANGES.items():
         selected = [row for row in rows if row["rank"] <= ceiling]

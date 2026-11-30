@@ -16,7 +16,7 @@ from pymongo.errors import DuplicateKeyError, ExecutionTimeout, NetworkTimeout
 from nonebot import logger
 
 from src.infra.mongo import get_db as _get_db
-from src.utils.jjc_equipment_schema import content_revision
+from src.utils.jjc_equipment_schema import content_revision, ranking_member_revision, RANKING_CLASSIFICATION_FIELDS
 from src.utils.jjc_equipment_schema import (
     MAX_SNAPSHOT_BSON_BYTES, RANGES, SOURCE, exact_legacy_guard, validate_equipment_view,
 )
@@ -315,7 +315,7 @@ class JjcRankingStatsRepo:
             "game_role_id", "global_role_id", "role_id", "zone",
             "kungfu_acquisition", "kungfu_publish_version", "kungfu_verified_at",
             "kungfu_source", "kungfu_freshness", "kungfu_unknown_reason",
-        )
+        ) + RANKING_CLASSIFICATION_FIELDS
         docs = await db.jjc_ranking_stat_details.find({"timestamp": timestamp, "range": range_key},
             {"_id": 0, "lane": 1, "kungfu": 1,
              **{"members." + field: 1 for field in frozen_fields}}).max_time_ms(1500).to_list(None)
@@ -342,9 +342,7 @@ class JjcRankingStatsRepo:
         if observed != summary:
             raise EquipmentSnapshotError("version_mismatch")
         members.sort(key=lambda row: row["rank"])
-        revision = content_revision({"scope": scope, "members": [{key: row.get(key) for key in
-            ("rank", "name", "server", "score", "lane", "kungfu", "kungfu_id", "global_id", "display_identity_id", "identity_id", "display_locator")}
-            for row in members]})
+        revision = ranking_member_revision(scope, members)
         return {**context, "complete": True, "members": members, "member_revision": revision}
 
     def _handle_error(self, message: str, exc: Exception) -> None:

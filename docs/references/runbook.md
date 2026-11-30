@@ -425,6 +425,22 @@ curl -X POST "https://qike.rickchen.cn/jx3bot/api/jjc/ranking-stats/synced-role-
 
 当前统计开关开启后，缓存命中沿用角色画像，缺失逐个等待直接查询并计入本次统计。后台关闭不阻止该查询；真实鉴权/限流冷却和数据失败仍可留下未知。直接查询先预留角色发布代次，不依赖后台轮转，队列确认异常按租约恢复。可在隔离榜单验证冷查询成功写回role_identities.jjc_kungfu，第二次查询零心法外呼；无安全身份不强行合并。旧“冷热均不外呼”验收条件已被替代。装备资料不完整时紫武列表仍隐藏，不据此判断心法全空。
 
+### 当前榜身份验证与本地心法兜底
+
+`JJC_RANKING_VERIFIED_IDENTITY_ENABLED`、`JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED` 两项默认0，支持环境变量和私有runtime_config.json，改后重启。每轮开始冻结配置，只有默认当前榜新统计采用；显式历史tag维持兼容算法。先复用合法fresh/stale缓存，再进行实时尝试；仅上游失败、无心法或冷却等允许本地阶段，身份/租约/版本完整性错误或无法消解的不确定发布不能由历史兜底掩盖。403/429后不新增上游身份探测。
+
+身份验证开关允许受控当前榜映射；本地兜底开关独立要求A/B原始本地证明，不能因为已有global_id或同名就跳过验证。证明同一数字身份后旧服、旧名和旧局部ID可进入该角色历史；`@...`保留为角色名，只有与该局server相等的末尾`·server`被拆分。窗口为max(赛季起点,anchor-14天)至anchor，最近10胜、至少3票且严格过半；周一结算anchor之前的周一比赛可以入样，不宣称严格上周口径。
+
+上线先发布后端兼容reader及两份排名HTML、`public/jjc-equipment-view.js`，核对生产已有补丁后只应用本次allowlist/hunks，不全量覆盖配置或页面。对实际主表查询做只读explain/有界读取验证，缺索引或超预算保留未知；请求内不建索引。先以只读对照核对身份，再启用本地兜底，最后启用所需身份桥接；当前用户已授权本次发布，但实际完成状态以change验收/交付记录为准。
+
+离线定向回归：`python -m unittest tests.test_jjc_ranking_history_repo tests.test_jjc_ranking_identity_evidence tests.test_tuilan_ranking_evidence_client tests.test_jjc_ranking_local_kungfu tests.test_jjc_kungfu_outcomes tests.test_jjc_ranking_verified_fallback_integration tests.test_jjc_ranking_local_history_view tests.test_jjc_data_center_navigation`。用Python3.9和开发解释器运行，fake测试不得外呼；真实Mongo仅显式本地27029随机测试库。测试状态与已复现基线失败见本change的test-plan/acceptance，不以方案review通过替代测试证据。
+
+生成新统计后检查四态计数守恒：fresh+stale+local_history+unknown=total；缓存coverage=(fresh+stale)/total，总classification_coverage包含本地推断。API V2、omit_statistics、bootstrap、动态刷新/撤销/冻结回退应保留同份来源与样本时间；旧成员缺freshness显示缓存覆盖“未记录”，不能补fresh或从另一版本summary拼回。无合法display binding时心法可成功、装备unknown。QQ及网页明确“本地历史推断”，时间来自比赛observed_at，不用本轮读取时间冒充；内部身份凭证、定位与整包不得公开。
+
+核验本地阶段相对进入该阶段时不写权威jjc_kungfu、代次/token或同步水位，前置实时尝试合法预留另计。GET读取原结算榜前后内容及revision不变。覆盖数量按实际证据报告，不能把33人诊断样本当作全员恢复承诺。发布后核对HTTP业务成功、QQ连接和4个同步worker，不主动向群发送测试消息。
+
+回滚先关闭两个新开关并重启，保留原始对局、权威缓存、队列代次和新快照。代码只能退到支持local_history读兼容的版本；回退更旧reader需另行授权数据兼容方案，不能删字段伪造旧统计。旧结算榜重算不在本次授权范围内。
+
 ## 排名统计成员重新从队首同步
 
 实现与发布记录见 `openspec/changes/archive/2026-11-07-jjc-ranking-force-sync-front/`，2026-11-07 已发布验收。只有实际执行排名统计会触发；查看已保存网页不会触发。每轮有效角色（包括心法未知）在 cooldown/exhausted/failed/pending 时立即入队，queued 时更新到队首，syncing 时等待本轮释放后合并补排。最新排名批次先于普通高 priority 任务，不抢占正在执行的 worker，不绕过全局暂停或 disabled。查询历史仍使用最近14天及赛季边界，复用已有详情。

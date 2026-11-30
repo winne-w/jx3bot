@@ -1,0 +1,76 @@
+# 方案一：榜单定位到经验证的全局身份
+
+## 问题与目标
+
+当前 JjcRankingService._ranking_identity_inputs 把榜单gameRoleId带入身份批量解析。RoleIdentityRepo.resolve_ranking_identities_batch按global ID、SK01、区服role ID、名称排序解析；`_ranking_compatible`拒绝冲突，但存在按ID命中旧服旧名的弱身份后无法获得数字global_id的情况。我们不取消冲突检查，而是在统计边界补充原始证据验证。
+
+必须区分三种命名空间：gameRoleId/role_id为区服角色定位ID，数字global_id为本地对局身份，SK01 global_role_id用于推栏history。不能把SK01字符串当数字ID，也不能把账号person_id当角色ID。
+
+## 输入输出与不变量
+
+输入包含原始榜单成员、排名anchor、赛季scope和批量解析得到的身份候选；输出为本轮 `verified_identity`（数字global_id、可选canonical_identity_id、evidence_kind、source_locator、evidence_refs、validated_at、evidence_match_time、scope、anchor）或明确拒绝原因。
+
+`source_locator`完整保留原始zone/server/name/game_role_id。候选画像的server/name/query IDs另放candidate_locator，禁止拼接成“新服+旧ID”后外呼。名字仅移除与自身server完全相等的末尾“·server”；保留@后缀和名字内部的·，不做模糊昵称匹配。
+
+R3明确分离current_locator与每个match_locator=(match_time,server,name,role_id,数字global_id)。纯改名造成历史name不同，不等于数字身份冲突；转服并改名可同时改变server/name/role_id。`@绝代天骄`是角色名文本，不是将server改回绝代天骄的指令。当前定位用于当前请求校验；旧局只在其自身比赛时点内部校验，不能强制等于当前定位。
+
+验证结果只授权该次统计按global_id读取历史，不能自行转化成主画像写权限、当前外呼权限或同步队列重绑权限。canonical身份缺失或多义时可以保留raw证据证明的数字global_id用于本轮只读，但不新建/合并角色，不注册对应画像刷新，不写主身份或同步队列。
+
+## 证据等级与判定
+
+### A：现有强身份无冲突
+
+批量解析成功仅是候选，不自动取得verified资格。A的唯一可复用资格是：既有 `global_role_id_refresh_source=indicator_replay_verified` 且合法refreshed_at、数字global_id/SK01/zone/server/name/两个查询ID全部非空相容，并能从原始请求定位及回放重放当时的独立验证链。标记过旧、缺原始依据或当前定位不同，必须转B/C，不用sources标签、缓存key或同一文档并存的ID自证。
+
+当原有心法缓存本身可用时仍按现有安全校验消费，不因本方案在热榜强制外呼；这只保留原有缓存功能，并不把未经A/B/C验证的global_id授予新增本地fallback。方案二开关单独开启也运行同一纯资格判定，缺证明则该成员新fallback不可用。若B本地验证可完成，仍保持零额外外呼。
+
+### B：榜单role_id能直接落到原始回放
+
+从jjc_match_detail现有replay role_id索引或明确match_id提取候选。建立新关联的至少一份见证必须由榜单role_id精确匹配唯一玩家，规范化后的名字和服务器与榜单一致，区服无矛盾，由该玩家数字global_role_id取得候选数字身份。若窗口里只有旧名字/旧服务器记录、尚无独立强证据确认当前定位属于该数字身份，不放宽成role_id或别名单独匹配，转C或unresolved。
+
+取得见证并验证数字身份后，同一窗口的旧名字/旧服务器/旧role_id只作为该数字身份的历史事实，不因与当前榜单不同而推翻关联；这些旧局仍须按自身时点校验detail/replay。若同一当前定位对应不同数字身份、玩家重复或榜单强ID冲突，仍返回ambiguous/conflict。已验证数字身份并不允许把其他数字身份的同名局混入。
+
+证据比赛限在本轮所属赛季与anchor前14天交集；跨区role_id可能重复，缺zone的回放必须由权威区服解析确认server对应榜单zone，不能只用role_id全库唯一作为依据。两次读取均对该索引窗口完整判重，候选紧凑投影最多2000份/角色、4MiB/批；上限或超时返回scan_incomplete，不能只取前32份。至少保留1份、至多3份原始见证；相容的数百份原始回放不因见证数量小而被视为截断，但判重必须完成。威龙、凌袂应以此路径评估；不能把它们现有旧画像作为当前查询定位直接使用。
+
+### C：榜单role_id与本地role_id不同
+
+同服同名只提供候选，不建立关联。先用“榜单原始role_id+原始zone/server”查询indicator，要求业务成功、返回role_id/zone/server/name完全一致，获得SK01；缺任一显式身份字段即证据不足。禁止将不同时间、仅局部ID/名字相同的历史indicator和replay拼接为桥梁。
+
+再对本轮已验证SK01发起一次history请求（首个固定页最多10项、不继续翻页），保留原始请求SK01与业务成功响应的来源联系。history出现match_id只证明“此角色参加过”，不能从该场6人中按名字挑一个数字G。采用以下两种严格证明之一：
+
+1. 从该history取出的原始replay中，当前请求role_id精确命中唯一玩家，且有至少一份与当前zone/server/name相符的见证，由其取得数字G；如果只剩改名前旧名字，不单凭相同局部role_id跳过当前身份验证，而采用下一种独立证明。
+2. 如果转服造成局部role_id不同，或纯改名后当前名字尚无见证，则取该history的3场不同、时间合法、已明确为3v3的比赛。每场原始replay必须完整给出6个不同的正整数数字全局ID，并能确认两队各3人；缺人、重复、类型不明或源数据显式矛盾即失败。计算三组数字身份交集，仅当交集恰好一个G、且不与榜单已有强ID或其他独立证据冲突，才可关联；交集为空或含固定队友等多个G均unresolved。证明依赖“该SK01确实参加这3场”的权威history请求链，不依赖名字或职业，不能用其他角色缓存的3场局替代。最多3场，不因交集多值继续无界拉局。
+
+实测原始detail的玩家role_id/global_role_id常为空，因此不再要求detail独立提供6个数字身份，也不另发3次detail请求凑证明。三场replay在既有明确字段中无法独立确认3v3/完整两队时，缺证据则unknown，不靠猜测补齐；可复用已有原始detail确认结构，但不能把merge后数字ID当第二份独立证据。已有detail如有明确身份/类型矛盾仍拒绝。总调用预算仍为indicator1+history1+replay最多3，不隐含额外detail调用。
+
+映射一旦被证明，其历史局中名字/server/role_id不同不再逐局和当前locator做相等比较；只核对数字G与该场原始证据内部一致。旧名和旧服不能单独用于证明今天的榜单ID。三场集合交集不是纯改名的必经步骤：有合法A或当前定位见证B/C1时直接复用，避免无必要的多场探测。
+
+上述映射只是本轮证据图，不持久新写入SK01↔G关系。SK01查询源、3个match_id、6人集合摘要、交集和原始响应摘要进入内部证据；公开证据仅留最小类型/时间/样本引用，避免暴露其他参赛者整组ID。没有完整history/回放或只取得同名候选时保持unresolved。8人可能因403、固定队友、历史不足而继续未知，不保证恢复。
+
+history字段按来源命名：`requested_history_sk01`只来自已验证角色的请求参数；`history_item_global_role_id`保留为各局响应原值，本次实测各局不同，不能提升为稳定角色ID或替代下一页history请求参数；`replay_player_global_id`仅从原始players中严格解析数字身份。不得把同样以SK01开头当作同一语义的证明。
+
+403/401/429、网络失败不是“旧ID无效”的证据，也不能改用候选ID成功来冒充验证过榜单ID。当前8人缺这种桥接证明，不保证恢复。既有恢复机制若只能ID-only且不允许迁移server/name，不调用它做完整画像迁移；本轮只读关联与持久ID修复分开报告。
+
+## 有界读与外呼
+
+候选读取使用现有索引和repo窄接口，禁止1000人逐个全表扫描或把regex名称候选当唯一身份。B必须完整读取有界的主表候选窗口；可以完整索引聚合判重再取少量见证，但其输入与结果仍须纳入下述双读观测。每批最多50角色、4MiB，达上限返回candidate_scan_incomplete；不以“只看了32条且相容”代替唯一性判定。必要索引及大小/性能门槛见方案二。
+
+本轮首次验证的上游响应优先复用既有直接查询上下文。新增C探测最多indicator1次+history1次+replay3次，每角色最多5次逻辑调用，总deadline15秒；按现有client超时及串行许可执行，实际HTTP未结束不得提前释放许可。每轮最多20个补充探测角色/100次逻辑调用，缓存/上下文可证实复用的调用记0；达到上限明确deferred，不能当not_found。该上限仅约束新增桥接，不删掉旧约定中其余缺失角色的逐人直接心法查询；403/429触发现有冷却，不另起恢复循环。重试计入实际调用指标，不宣称跨进程全局配额。deadline不足取得3场时未知，而不是降低完整性门槛。
+
+本地验证每个数据库命令maxTimeMS=1500、每批完整双读应用deadline6秒；任何不足以完成的批次未知。生产只读核验为Mongo4.4.30 standalone，不具备本方案可假定的跨命令snapshot能力，不能把sessions存在理解为有一致读事务。
+
+本方案明确采用“观测期间两次完整主表读取一致”的弱于原子快照的语义：每次重新执行完整候选查询（而非只读首次见证match_id），比较有序候选成员集合、文档ID、相关字段摘要和原始来源，身份关键字段另行前后核对。新增、删除、映射变化、回放内容变化均进入指纹。两次不一致或不完整时最多整轮重试一次，仍不稳定则unknown。冻结observed_from/to及两次摘要；不宣称期间从未变化、全局线性化或采集时点全量。ABA及第二次读取后的迟到局不能被此协议消除，下一轮重新观测；已发布快照仍保持冻结。若未来要求严格原子时点，必须另立基础设施/一致读方案，不能悄悄声称本协议已满足。
+
+C的上游请求是一次明确来源链；本地已有见证的复核遵守相同观测语义，原始响应若不满足完整链直接拒绝。验证时间不改变比赛时间，重读旧证据不等于上游当前身份验证。
+
+## 落位与兼容
+
+在services/jx3新增小的纯证据判定模块 `jjc_ranking_identity_evidence.py`，业务编排复用jjc_ranking.py及role_identity_recovery已有client/context。repo增加索引投影读取接口；新外呼仅通过infra已有适配器。singletons只装配，不加业务分支；不更改全局find_by_name行为或 `_ranking_compatible`。
+
+快照 `ranking_identity_evidence`仅保存证据类型、数字身份、定位、至多3个match_id、输入修订摘要、anchor和scope，不保存原始响应。`global_id`新增值必须与该证据一致。证据不是下轮永久授权：重新统计须重新核验输入；读取旧快照仅展示冻结结果。
+
+主身份有需要更新的场景保留旧专用恢复流程（原始验证、archive-before-CAS、回读），不在本方案新增迁移命令。读完身份、验证完证据、构造快照前分别核对同一关键字段摘要；任何变化重新读取一次，仍变化则返回identity_changed，不能将结果发布到已改变的身份上。无canonical身份或合法当前display binding时允许只读心法结果，但装备保持binding_invalid/unknown；不为提高装备覆盖而把display_locator换成旧画像或重绑identity_id，overlay不能撤销冻结心法。
+
+## 风险与验收
+
+重点验证同名冒用、跨区role_id相同、同SK01多个数字身份、转服后旧画像、榜单ID变化、原始detail/replay冲突、候选截断、验证期间身份变化、403及迟到结果。8名样本缺实时证明时维持未知是正确验收，不以必须恢复8人倒逼放宽证据。

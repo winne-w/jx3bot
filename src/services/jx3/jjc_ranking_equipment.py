@@ -241,7 +241,8 @@ def aggregate_equipment_view(*, timestamp, scope, members, checked_at, completed
 
 
 _VIEW_FIELDS = ("timestamp", "schema_version", "source", "scope", "member_revision", "equipment_view_revision", "equipment_policy_revision", "checked_at", "completed_at")
-_MEMBER_FIELDS = ("rank", "name", "server", "score", "kungfu", "kungfu_id", "lane", "found", "binding_revision")
+_MEMBER_FIELDS = ("rank", "name", "server", "score", "kungfu", "kungfu_id", "lane", "found", "binding_revision",
+                  "kungfu_source", "kungfu_freshness", "kungfu_acquisition", "kungfu_fallback_reason")
 _PACKET_FIELDS = ("source", "match_id", "match_time", "self_kungfu_id", "self_icon_id", "team_ready", "equipment_state", "weapon_name", "weapon_quality", "weapon_icon")
 _MATE_FIELDS = ("role_name", "server", "kungfu_id", "icon_id", "equipment_state", "weapon_name", "weapon_quality", "weapon_icon")
 
@@ -252,12 +253,42 @@ def _scalars(item, fields):
             and (not isinstance(item[k], float) or math.isfinite(item[k]))}
 
 
+def _public_history_evidence(value):
+    """Keep only finite, bounded display evidence; identity proofs stay private."""
+    if not isinstance(value, dict):
+        return None
+    result = {}
+    for key in ("algorithm", "algorithm_version"):
+        item = value.get(key)
+        if ((isinstance(item, str) and 0 < len(item) <= 64)
+                or (isinstance(item, int) and not isinstance(item, bool) and 0 < item <= 1000)):
+            result[key] = item
+    for key in ("window_start", "window_end", "observed_at"):
+        stamp = finite_time(value.get(key))
+        if stamp is not None:
+            result[key] = stamp
+    for key in ("sample_count", "winning_count"):
+        count = value.get(key)
+        if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 10:
+            result[key] = int(count)
+    match_ids = value.get("match_ids")
+    if isinstance(match_ids, list) and len(match_ids) <= 10:
+        parsed = [positive_int(item) for item in match_ids]
+        if all(item is not None for item in parsed) and len(set(parsed)) == len(parsed):
+            result["match_ids"] = [str(item) for item in parsed]
+    return result
+
+
 def public_equipment_view(view):
     result = _scalars(view, _VIEW_FIELDS)
     result["scope"] = _scalars(view.get("scope") or {}, ("season_id", "season_start", "pvp_type", "algorithm_version"))
     result["members"] = []
     for m in view.get("members") or []:
         row = _scalars(m, _MEMBER_FIELDS)
+        if m.get("kungfu_freshness") == "local_history":
+            evidence = _public_history_evidence(m.get("kungfu_history_evidence"))
+            if evidence is not None:
+                row["kungfu_history_evidence"] = evidence
         packet = m.get("local_win_packet")
         if isinstance(packet, dict):
             public = _scalars(packet, _PACKET_FIELDS)
@@ -300,6 +331,35 @@ def apply_revocations(view, revocations):
         checked_at=result.get("checked_at"), completed_at=result.get("completed_at"), member_revision=result["member_revision"], policy_revision=result.get("equipment_policy_revision"))
 
 
+def kungfu_classification_statistics(members):
+    """Separate actual cache reuse from classification supplied by local history.
+
+    An old known row without freshness is unrecorded, not invented as either a
+    fresh cache hit or an unknown classification. Such views keep cache coverage
+    unavailable while still exposing the classification coverage we can derive.
+    """
+    states = ("fresh", "stale", "local_history", "unknown")
+    counts = {state: 0 for state in states}
+    classified = 0
+    for member in members:
+        spec = KUNGFU_BY_ID.get(positive_int(member.get("kungfu_id")))
+        known = (member.get("found") is True and spec is not None
+                 and member.get("kungfu") == spec.name
+                 and member.get("lane") in ("healer", "dps", "tank"))
+        classified += int(known)
+        freshness = member.get("kungfu_freshness")
+        if freshness in states:
+            # An explicit invalid classification is unknown, never a cache hit.
+            counts[freshness if known or freshness == "unknown" else "unknown"] += 1
+    total = len(members)
+    complete = sum(counts.values()) == total
+    cache_coverage = (counts["fresh"] + counts["stale"]) / total if total and complete else None
+    classification_coverage = classified / total if total else None
+    return {"kungfu_cache": {**counts, "total": total, "coverage": cache_coverage,
+                             "classification_coverage": classification_coverage},
+            "classification_coverage": classification_coverage}
+
+
 def equipment_view_statistics(view):
     """Adapt one effective view to existing ranking consumers, without reselecting."""
     result = {}
@@ -315,9 +375,10 @@ def equipment_view_statistics(view):
         scores = [m["score"] for m in selected if isinstance(m.get("score"), (int, float)) and not isinstance(m["score"], bool)]
         current = {"equipment_source": SOURCE, "equipment_view_revision": view["equipment_view_revision"],
                    "equipment_metrics": deepcopy({k: v for k, v in metrics.items() if k != "groups"}),
-                   "total_players": len(selected), "unknown_members": [m for m in selected if m.get("lane") not in ("healer", "dps")],
+                   "total_players": len(selected), "unknown_members": [m for m in selected if m.get("lane") not in ("healer", "dps", "tank")],
                    "invalid_details": []}
-        for lane in ("healer", "dps"):
+        current.update(kungfu_classification_statistics(selected))
+        for lane in ("healer", "dps", "tank"):
             buckets = {}
             for member in selected:
                 if member.get("lane") == lane:
@@ -331,7 +392,7 @@ def equipment_view_statistics(view):
                 "equipment_metrics": deepcopy(groups),
                 "legendary_count_map": {name: groups.get(name, {}).get("L", 0) for name in buckets},
                 "purple_ranks": [m["rank"] for m in selected if m.get("lane") == lane and m["rank"] in metrics["purple_ranks"]]}
-        current["total_valid_count"] = current["healer"]["valid_count"] + current["dps"]["valid_count"]
+        current["total_valid_count"] = sum(current[lane]["valid_count"] for lane in ("healer", "dps", "tank"))
         current["invalid_count"] = len(current["unknown_members"])
         current["unclassified_count"] = 0
         result[key] = current

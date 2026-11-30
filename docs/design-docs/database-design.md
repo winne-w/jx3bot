@@ -240,7 +240,7 @@
 
 用途：游戏角色身份与当前画像统一模型，维护不同来源的身份关联，并通过 `jjc_kungfu` 保存当前3v3最近一次成功心法结果。替代 `kungfu_cache` 中以 `server + name` 作为唯一键的弱身份模型。
 
-代码新增画像字段与独立刷新队列（2026-11-06已部署并开启生产刷新，仍在初始预热）。`jjc_kungfu` 是新统计路径的唯一成功值；旧 `role_jjc_cache` 仍供兼容查询及辅助数据使用，新路径不双写心法。字段如下，缺失表示尚无可用成功结果：
+代码新增画像字段与独立刷新队列（2026-11-06已部署并开启生产刷新，仍在初始预热）。`jjc_kungfu` 是缓存优先路径的权威实时成功值；本轮只读的local_history推断不写入此字段。旧 `role_jjc_cache` 仍供兼容查询及辅助数据使用，新路径不双写心法。字段如下，缺失表示尚无可用成功结果：
 
 | `jjc_kungfu` 子字段 | 类型 | 说明 |
 |---|---|---|
@@ -993,6 +993,30 @@
 | 索引名 | 字段 | 约束 |
 |---|---|---|
 | `idx_timestamp_range_lane_kungfu` | `timestamp`, `range`, `lane`, `kungfu` | unique（同时覆盖 `timestamp` 与 `timestamp, range, lane` 前缀查询；已移除冗余索引 `idx_timestamp`、`idx_timestamp_range_lane`） |
+
+#### 当前榜身份验证与本地心法证据
+
+`jjc-ranking-verified-identity-local-fallback` 不新增集合、索引或TTL，不迁移原始对局。只读 `JjcRankingHistoryRepo` 从 `jjc_match_detail` 的team1、team2及replay数字身份三条查询流读取紧凑投影；`jjc_match_participants` 不作为完整选场事实集。两次完整相关候选及流边界摘要相同才采纳，记录observed_from/to；此语义弱于原子snapshot，不排除ABA或读后迟到对局。
+
+新快照在成员明细及V2冻结 `equipment_view.members` 可携带以下字段，summary仍通过原有发布协议写入：
+
+| 成员字段 | 类型 | 说明 |
+|---|---|---|
+| `classification_metadata_version` | int | 新分类元数据契约标记，当前为1；旧文档不补null或版本 |
+| `ranking_identity_evidence` | object | 本轮只读关联的原始榜单定位、数字global_id、可选canonical身份ID、作用域/anchor、证据引用及观测摘要；内部字段 |
+| `kungfu_history_evidence` | object | recent_wins_v1算法版本、scope、global_id、window_start/end、observed_at、evaluated_at、observed_from/to、样本数/胜出心法票数、至多10个match_ids及fingerprint |
+| `kungfu_fallback_reason` | string/null | 前置实时尝试的受限失败原因；推断失败另保留原kungfu_unknown_reason |
+| `kungfu_freshness` | string | 新增local_history分类；权威缓存原fresh/stale/unknown判断不变 |
+| `kungfu_source` / `kungfu_acquisition` | string | 本地成功分别为local_match_history / local |
+| `kungfu_verified_at` / `kungfu_publish_version` | null | 本地推断不伪造实时验证时间或发布代次 |
+
+原始榜单game_role_id不变，只读证明成功可在本轮补充数字global_id；历史局部ID不能覆盖当前查询ID。已验证数字身份后，历史名字/服务器/role_id按该局自己的事实连接；历史别名不写入主画像或注册为当前查询入口。无有效当前display binding时心法仍可成功，但装备保持unknown。此阶段不写 `role_identities.jjc_kungfu`、`role_jjc_cache` 或刷新队列generation/token；前置实时尝试按既有协议进行的合法预留/发布另计。
+
+新完整成员集每范围 `kungfu_cache` 增加local_history及classification_coverage，满足fresh+stale+local_history+unknown=total；原coverage仍为(fresh+stale)/total。范围级classification_coverage统计found且合法心法成员占比，包含本地推断。三类healer/dps/tank计数加unknown保持人数守恒。旧快照缺local_history按0兼容，缺freshness的旧已知成员不补造fresh/unknown；无法由同一成员集还原缓存覆盖率时为null。公共V2统计由该view纯聚合，不能借另一版本外层summary填回。
+
+共享 `ranking_member_revision(scope, members)` 保持原rank/name/server/score/分类/数字身份/display定位基线；仅明确标记新契约或存在新增证据的成员追加实际存在的来源、时效、两类证据和fallback原因。旧文档hash不变。build_frozen_view、legacy context重建及schema校验复用该函数；equipment_view_revision继续绑定完整内部行元数据，来源或证据变化不能沿用旧派生缓存。
+
+公开成员只保留来源、时效、acquisition、fallback原因及经裁剪的history证据（算法、窗口、observed_at、样本数/票数、至多10个字符串match ID）。不公开ranking_identity_evidence、原始定位、canonical身份ID、其他参赛者集合、完整响应或内部观测指纹。旧快照不因GET、后台刷新或新证据自动重写；历史结算榜修订须另行授权完整重建发布协议。
 
 ### `jjc_peak_score_rankings`
 

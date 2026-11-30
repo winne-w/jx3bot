@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, Optional, Union
 
 from nonebot import logger
 
+from src.domain.role_name import strip_server_suffix
 from src.infra.tuilan_kungfu_client import KungfuQueryError
 from src.services.jx3.jjc_kungfu_classifier import select_kungfu
 from src.services.jx3.jjc_kungfu_meta import get_jjc_kungfu_catalog
@@ -98,23 +99,85 @@ class JjcKungfuRefreshService:
             raise
         if not accepted:
             logger.warning("JJC kungfu refresh lost task lease: identity_id={}", task["_id"])
+            self._record_attempt(task, "lease_lost", "completion_lease_lost")
 
     async def _failure(self, task: Dict[str, Any], code: str,
-                       minimum_delay: float = 0) -> None:
+                       minimum_delay: float = 0, *, outcome_status: str = "upstream_failure") -> None:
+        self._record_attempt(task, outcome_status, code)
         delay = max(retry_delay(task.get("consecutive_failures", 0) + 1), minimum_delay,
                     self.cooldown_until - self.clock())
         logger.warning("JJC kungfu refresh failed: identity_id={} code={}", task["_id"], code)
         await self._complete(task, self.clock() + delay, code)
 
     async def _still_owned(self, task: Dict[str, Any], policy: KungfuPolicy) -> bool:
-        if self._remaining(task) <= 0 or self._policy().scope != policy.scope:
+        if self._remaining(task) <= 0:
+            self._record_attempt(task, "lease_lost", "lease_expired")
+            return False
+        if not _same_recovery_value(self._policy().scope, policy.scope):
+            self._record_attempt(task, "scope_changed", "scope_changed")
             return False
         current = await self.queue_repo.get_by_id(task["_id"])
-        return bool(current and current.get("status") == "running"
-                    and current.get("generation") == task["generation"]
-                    and current.get("lease_token") == task["lease_token"]
-                    and current.get("scope") == task["scope"]
-                    and current.get("lease_expires_at", 0) > self.clock())
+        owned = bool(current and current.get("status") == "running"
+                     and _same_recovery_value(current.get("generation"), task["generation"])
+                     and current.get("lease_token") == task["lease_token"]
+                     and _same_recovery_value(current.get("scope"), task["scope"])
+                     and current.get("lease_expires_at", 0) > self.clock())
+        if not owned:
+            status = "scope_changed" if current and not _same_recovery_value(current.get("scope"), task["scope"]) else "lease_lost"
+            self._record_attempt(task, status, "execution_lost")
+        return owned
+
+    @staticmethod
+    def _record_attempt(task: Dict[str, Any], status: str, reason: str, **metadata: Any) -> None:
+        """Attach an explicit branch outcome to this attempt, never to queue storage."""
+        task["_direct_outcome"] = {"status": status, "reason": reason, **metadata}
+
+    @staticmethod
+    def _direct_outcome(
+        status: str, reason: Optional[str], *, task: Optional[Dict[str, Any]] = None,
+        result: Optional[Dict[str, Any]] = None, identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        task = task or {}
+        attempt = task.get("_direct_outcome") or {}
+        return {"status": status, "reason": reason, "result": deepcopy(result),
+                "generation": task.get("generation"), "scope": deepcopy(task.get("scope")),
+                "locator_before": deepcopy(task.get("_expected_locator") or _locator(identity or {})),
+                "locator_after": deepcopy(task.get("_last_locator")),
+                "request_context": deepcopy(task.get("_request_context")),
+                "auth": bool(attempt.get("auth")),
+                "rate_limited": bool(attempt.get("rate_limited"))}
+
+    @staticmethod
+    def _query_context(locator: Dict[str, Any], scope: Dict[str, Any], evidence: Dict[str, Any]) -> Dict[str, Any]:
+        """Expose reusable success evidence only for the exact original locator.
+
+        The client returns indicator_data only after business-success and source
+        checks. The envelope below preserves that normalized successful result;
+        exceptions and missing/contradictory identity fields never create one.
+        """
+        context = {"locator": deepcopy(locator), "scope": deepcopy(scope),
+                   "indicator_data": deepcopy(evidence.get("indicator_data")),
+                   "matches": deepcopy(evidence.get("matches")),
+                   "requested_at": evidence.get("requested_at")}
+        role_id = locator.get("game_role_id") or locator.get("role_id")
+        params = {"role_id": str(role_id or ""), "zone": str(locator.get("zone") or ""),
+                  "server": str(locator.get("server") or "")}
+        data = evidence.get("indicator_data")
+        info = data.get("role_info") if isinstance(data, dict) else None
+        if not isinstance(info, dict) or not all(params.values()):
+            return context
+        if any(info.get(key) is None or str(info[key]) != expected for key, expected in params.items()):
+            return context
+        server, name = str(locator.get("server") or ""), str(locator.get("name") or "")
+        if (not name or info.get("name") is None
+                or strip_server_suffix(info["name"], server) != strip_server_suffix(name, server)):
+            return context
+        known_sk01 = locator.get("global_role_id")
+        if known_sk01 and info.get("global_role_id") != known_sk01:
+            return context
+        context["indicator"] = {"params": params,
+                                "response": {"code": 0, "data": deepcopy(data)}}
+        return context
 
     async def _publish(
         self, task: Dict[str, Any], locator: Dict[str, Any], result: Dict[str, Any],
@@ -123,6 +186,7 @@ class JjcKungfuRefreshService:
         """Resolve uncertain writes by reading; a failed read leaves the lease alone."""
         uncertain = False
         if self._remaining(task) <= 0:
+            self._record_attempt(task, "lease_lost", "lease_expired")
             return None
         task["_publication_started"] = True
         task["_publication_locator"] = deepcopy(locator)
@@ -134,8 +198,11 @@ class JjcKungfuRefreshService:
                 published = await self.identity_repo.publish_jjc_kungfu_if_newer(
                     task["_id"], locator, task["generation"], result, display_update=display_update)
         except Exception as exc:
-            if task.get("_raise_integrity_errors") and isinstance(exc, QueueIntegrityError):
-                raise
+            if isinstance(exc, QueueIntegrityError):
+                if task.get("_raise_integrity_errors"):
+                    raise
+                self._record_attempt(task, "integrity_failure", "queue_integrity_error")
+                return None
             # CancelledError is a BaseException on supported Python versions.
             # Do not confirm an attempt whose caller is cancelling.
             uncertain = True
@@ -143,26 +210,36 @@ class JjcKungfuRefreshService:
             logger.warning("JJC kungfu publication response unknown: identity_id={} exception_type={}",
                            task["_id"], type(exc).__name__)
         if published:
-            return self._outcome({"_id": task["_id"], **locator, "jjc_kungfu": result,
-                                  "jjc_display": display_update}, task)
+            saved = self._outcome({"_id": task["_id"], **locator, "jjc_kungfu": result,
+                                   "jjc_display": display_update}, task)
+            if saved is None:
+                self._record_attempt(task, "persistence_uncertain", "publication_result_unconfirmed")
+            return saved
         if self._remaining(task) <= 0:
+            self._record_attempt(task, "persistence_uncertain" if uncertain else "lease_lost",
+                                 "publication_budget_exhausted")
             return None
         # This await must propagate database errors: no safe conclusion was reached.
         current = await self.identity_repo.get_by_id(task["_id"])
+        task["_last_locator"] = _locator(current) if current else None
         saved = current.get("jjc_kungfu") if current else None
         outcome = self._outcome(current, task)
         if outcome is not None:
             return outcome
         if not current:
             code = "identity_missing"
-        elif _locator(current) != locator:
+            status = "identity_changed"
+        elif not _same_recovery_value(_locator(current), locator):
             code = "identity_changed"
+            status = "identity_changed"
         elif (isinstance(saved, dict) and positive_integer(saved.get("publish_version"))
               and saved["publish_version"] > task["generation"]):
             code = "superseded"
+            status = "lease_lost"
         else:
             code = "publication_unconfirmed" if uncertain else "publication_rejected"
-        await self._failure(task, code)
+            status = "persistence_uncertain"
+        await self._failure(task, code, outcome_status=status)
         return None
 
     def _remaining(self, task: Dict[str, Any]) -> float:
@@ -175,9 +252,11 @@ class JjcKungfuRefreshService:
         saved = current.get("jjc_kungfu") if current else None
         if not _same_publication(saved, task["generation"], task["scope"]):
             return None
+        locator = task.get("_publication_locator")
+        if locator is not None and not _same_recovery_value(_locator(current), locator):
+            return None
         if not task.get("_display_expected"):
             return saved
-        locator = task.get("_publication_locator")
         if not _same_recovery_value(_locator(current), locator):
             return None
         display = current.get("jjc_display")
@@ -230,20 +309,30 @@ class JjcKungfuRefreshService:
             return True
 
     async def query_now(self, identity: Dict[str, Any], *, raise_integrity_errors: bool = False) -> Optional[Dict[str, Any]]:
-        """Query and persist this role in the current call, never wait for a worker.
+        """Compatibility interface; new ranking callers use explicit outcomes."""
+        outcome = await self.query_now_outcome(identity, raise_integrity_errors=raise_integrity_errors)
+        return outcome["result"] if outcome["status"] == "success" else None
 
-        Without a durable generation reservation, no safe publication is possible.
-        Database or upstream failures return unknown; cancellation still propagates.
+    async def query_now_outcome(
+        self, identity: Dict[str, Any], *, raise_integrity_errors: bool = False,
+    ) -> Dict[str, Any]:
+        """Preserve the failure kind across reservation, query and publication.
+
+        Unknown writes are reconciled against this exact scope and generation.
+        An upstream failure can permit read-only fallback; an identity, queue
+        integrity or unconfirmed publication failure cannot be treated as one.
         """
         async with self._execution_position():
             identity_id = identity.get("_id")
-            if raise_integrity_errors and "jjc_kungfu" in identity:
+            if "jjc_kungfu" in identity:
                 old = identity["jjc_kungfu"]
                 if not isinstance(old, dict) or not positive_integer(old.get("publish_version")):
-                    raise QueueIntegrityError("invalid preexisting publication schema")
+                    if raise_integrity_errors:
+                        raise QueueIntegrityError("invalid preexisting publication schema")
+                    return self._direct_outcome("integrity_failure", "invalid_publication_schema", identity=identity)
             if self.clock() < self.cooldown_until:
                 logger.warning("JJC direct kungfu query skipped: identity_id={} code=upstream_cooldown", identity_id)
-                return None
+                return self._direct_outcome("cooldown", "upstream_cooldown", identity=identity)
             try:
                 policy = self._policy()
                 await self.queue_repo.register([identity], policy.scope, self.clock(),
@@ -255,25 +344,51 @@ class JjcKungfuRefreshService:
                     raise
                 logger.error("JJC direct kungfu query failed: identity_id={} code=reservation_failed exception_type={}",
                              identity_id, type(exc).__name__)
-                return None
+                status = "integrity_failure" if isinstance(exc, QueueIntegrityError) else "reservation_failed"
+                return self._direct_outcome(status, "queue_integrity_error" if isinstance(exc, QueueIntegrityError)
+                                            else "reservation_failed", identity=identity)
             if task is None:
                 logger.warning("JJC direct kungfu query failed: identity_id={} code=reservation_unavailable", identity_id)
-                return None
+                return self._direct_outcome("reservation_failed", "reservation_unavailable", identity=identity)
+            # Keep evidence local even when a repository adapter reuses objects.
+            task = deepcopy(task)
             task["_raise_integrity_errors"] = raise_integrity_errors
+            task["_expected_locator"] = deepcopy(_locator(identity))
             try:
-                return await self._execute(task, policy, expected_locator=_locator(identity))
+                result = await self._execute(task, policy, expected_locator=_locator(identity))
+                if result is not None:
+                    return self._direct_outcome("success", None, task=task, result=result)
+                # Every production terminal branch records its own failure kind.
+                # An unclassified extension is conservative, never "upstream".
+                attempt = task.get("_direct_outcome")
+                if not isinstance(attempt, dict):
+                    return self._direct_outcome("integrity_failure", "unclassified_execution_result", task=task)
+                if attempt["status"] in ("upstream_failure", "no_kungfu"):
+                    # A failed external call is not proof the role stayed put.
+                    # Re-read its exact locator before allowing read-only fallback.
+                    if not _same_recovery_value(self._policy().scope, policy.scope):
+                        return self._direct_outcome("scope_changed", "scope_changed", task=task)
+                    if self._remaining(task) <= 0:
+                        return self._direct_outcome("lease_lost", "lease_expired", task=task)
+                    current = await asyncio.wait_for(self.identity_repo.get_by_id(identity_id), self._remaining(task))
+                    task["_last_locator"] = _locator(current) if current else None
+                    if current is None or not _same_recovery_value(_locator(current), task["_expected_locator"]):
+                        return self._direct_outcome("identity_changed", "identity_changed", task=task)
+                return self._direct_outcome(attempt["status"], attempt["reason"], task=task)
             except QueueIntegrityError:
                 if raise_integrity_errors:
                     raise
                 logger.error("JJC direct kungfu query failed: identity_id={} code=queue_integrity_error", identity_id)
-                return None
+                return self._direct_outcome("integrity_failure", "queue_integrity_error", task=task)
             except Exception as exc:
                 logger.error("JJC direct kungfu query failed: identity_id={} code=persistence_failed exception_type={}",
                              identity_id, type(exc).__name__)
                 # Publication may have succeeded before acknowledgement failed. Use
                 # only this exact durable result, leaving task recovery to its lease.
-                if not task.get("_publication_started") or self._remaining(task) <= 0:
-                    return None
+                if not task.get("_publication_started"):
+                    return self._direct_outcome("integrity_failure", "execution_persistence_failed", task=task)
+                if self._remaining(task) <= 0:
+                    return self._direct_outcome("persistence_uncertain", "publication_budget_exhausted", task=task)
                 try:
                     current = await asyncio.wait_for(self.identity_repo.get_by_id(identity_id), self._remaining(task))
                 except Exception as read_error:
@@ -281,8 +396,14 @@ class JjcKungfuRefreshService:
                         raise
                     logger.error("JJC direct kungfu readback failed: identity_id={} code=readback_failed exception_type={}",
                                  identity_id, type(read_error).__name__)
-                    return None
-                return self._outcome(current, task)
+                    return self._direct_outcome("persistence_uncertain", "readback_failed", task=task)
+                task["_last_locator"] = _locator(current) if current else None
+                result = self._outcome(current, task)
+                if result is not None:
+                    return self._direct_outcome("success", None, task=task, result=result)
+                if current is None or not _same_recovery_value(_locator(current), task.get("_publication_locator")):
+                    return self._direct_outcome("identity_changed", "identity_changed", task=task)
+                return self._direct_outcome("persistence_uncertain", "publication_unconfirmed", task=task)
 
     async def _execute(
         self, task: Dict[str, Any], policy: KungfuPolicy,
@@ -290,12 +411,15 @@ class JjcKungfuRefreshService:
     ) -> Optional[Dict[str, Any]]:
         remaining = self._remaining(task)
         if remaining <= 0:
+            self._record_attempt(task, "lease_lost", "lease_expired")
             return None
         task["_execution_deadline"] = asyncio.get_running_loop().time() + remaining
         try:
             return await asyncio.wait_for(self._execute_attempt(task, policy, expected_locator), remaining)
         except asyncio.TimeoutError:
             logger.warning("JJC kungfu refresh lease budget exhausted: identity_id={}", task["_id"])
+            self._record_attempt(task, "persistence_uncertain" if task.get("_publication_started") else "lease_lost",
+                                 "execution_budget_exhausted")
             return None
 
     async def _execute_attempt(
@@ -303,15 +427,16 @@ class JjcKungfuRefreshService:
         expected_locator: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         identity = await self.identity_repo.get_by_id(task["_id"])
+        task["_last_locator"] = _locator(identity) if identity else None
         if identity is None:
-            await self._failure(task, "identity_missing")
+            await self._failure(task, "identity_missing", outcome_status="identity_changed")
             return None
         if "jjc_kungfu" in identity:
             old = identity["jjc_kungfu"]
             if (not isinstance(old, dict) or not positive_integer(old.get("publish_version"))):
                 if task.get("_raise_integrity_errors"):
                     raise QueueIntegrityError("invalid preexisting publication schema")
-                await self._failure(task, "invalid_publication_schema")
+                await self._failure(task, "invalid_publication_schema", outcome_status="integrity_failure")
                 return None
             if old["publish_version"] >= task["generation"]:
                 if not await self._still_owned(task, policy):
@@ -323,8 +448,8 @@ class JjcKungfuRefreshService:
                 # Retrying would silently rebuild a corrupted counter online.
                 raise QueueIntegrityError("claimed generation does not exceed role publication")
         locator = _locator(identity)
-        if expected_locator is not None and locator != expected_locator:
-            await self._failure(task, "identity_changed")
+        if expected_locator is not None and not _same_recovery_value(locator, expected_locator):
+            await self._failure(task, "identity_changed", outcome_status="identity_changed")
             return None
         try:
             evidence = await self.client.query(identity, task["scope"])
@@ -334,7 +459,15 @@ class JjcKungfuRefreshService:
                 delay = min(3600, max(300 if exc.auth or not delay else 1, delay))
                 self.cooldown_until = max(self.cooldown_until, self.clock() + delay)
                 logger.error("JJC kungfu upstream cooling down: code={} seconds={}", exc.code, delay)
-            await self._failure(task, exc.code, delay)
+            if exc.code in ("scope_mismatch", "scope_changed"):
+                status = "scope_changed"
+            elif exc.code in ("identity_mismatch", "identity_changed", "invalid_identity", "identity_unresolved"):
+                status = "identity_changed"
+            else:
+                status = "upstream_failure"
+            await self._failure(task, exc.code, delay, outcome_status=status)
+            # Keep failure metadata on the local attempt, not in queue documents.
+            task["_direct_outcome"].update(auth=bool(exc.auth), rate_limited=exc.code == "rate_limited")
             return None
         except Exception as exc:
             logger.warning("JJC kungfu query failed: exception_type={}", type(exc).__name__)
@@ -345,6 +478,8 @@ class JjcKungfuRefreshService:
             raw_display = evidence["display_evidence"]
             if isinstance(raw_display, dict):
                 self._apply_cooldown(raw_display)
+        if isinstance(evidence, dict):
+            task["_request_context"] = self._query_context(locator, task["scope"], evidence)
         try:
             selected = select_kungfu(evidence["indicator_data"], evidence["matches"], self.mapping)
             name = selected["kungfu"]
@@ -353,7 +488,7 @@ class JjcKungfuRefreshService:
             await self._failure(task, "invalid_query_response")
             return None
         if name not in self._canonical_ids:
-            await self._failure(task, "unknown_kungfu")
+            await self._failure(task, "unknown_kungfu", outcome_status="no_kungfu")
             return None
         verified_at = self.clock()
         if not valid_timestamp(requested_at) or requested_at > verified_at:

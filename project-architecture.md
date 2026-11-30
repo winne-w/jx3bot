@@ -201,6 +201,14 @@ utils 作为底层工具被各层依赖
 JJC排名心法缓存新增边界：`jjc_kungfu_classifier.py` / `jjc_kungfu_policy.py` 承载纯选择和时效；`jjc_kungfu_refresh.py` 编排条件发布和重试；`jjc_kungfu_refresh_runtime.py` 管理单本地循环，bot挂接生命周期。`infra/tuilan_kungfu_client.py` 仅返回两类原始证据，身份与队列repo分别持久化属性/任务；`singletons.py` 只装配，策略按需校验。排名服务批量读画像并登记任务，展示消费冻结coverage/成员证据。设计与验证记录为 `openspec/changes/jjc-ranking-kungfu-async-refresh/`，无新通用队列或分布式leader层。
 
 
+## 排名身份验证与只读历史推断
+
+`jjc_ranking.py` 冻结每轮两个默认关闭开关，编排合法缓存、纯实时尝试和本地兜底；显式历史tag仍走兼容路径。`jjc_kungfu_refresh.py.query_now_outcome` 保留预留、执行、发布和回读状态，旧query_now仅包装Optional返回。`infra/tuilan_ranking_evidence_client.py` 提供受控原始证据调用，`jjc_ranking_identity_evidence.py` 证明原始榜单定位与数字global_id的本轮只读关联，不授予主画像写权限。
+
+`storage/mongo_repos/jjc_ranking_history_repo.py` 负责原始主表三流完整相关前缀和双次观测，`jjc_ranking_local_kungfu.py` 负责近期胜场投票，二者不写实时心法缓存或刷新代次。当前定位与历史比赛定位分别验证，数字身份已经独立证明后允许旧服、旧名和旧局部ID。主榜逐人调用并释放原始候选，repo最多两个本地读并发；不常驻角色恢复对象或新增业务集合。
+
+`utils/jjc_equipment_schema.py.ranking_member_revision` 为新分类证据提供共享版本契约，兼容旧指纹。公共视图、QQ和网页分别消费冻结来源、真实比赛样本时间、缓存覆盖率与classification_coverage；内部身份定位/摘要不公开。动态装备更新不改变冻结心法。发布两份排名HTML时必须同步 `public/jjc-equipment-view.js`，旧结算快照只读。设计、实现验收见 `openspec/changes/jjc-ranking-verified-identity-local-fallback/`。
+
 ## 排行榜装备视图
 
 `jjc_ranking_equipment` 负责最新胜场业务验证，`jjc_ranking_equipment_view` 负责整榜统一视图与缓存，`jjc_equipment_read_runtime` 管理专用只读连接生命周期。API/两个网页入口共用同一视图版本的装备、橙武计数和紫武筛选。`jjc_ranking_display` 和 foreground runtime 提供已发布的查询展示依赖；本次提交不包含未发布 prefetch。装备规则和索引表达式置于 utils，仓储负责完整读取与严格异常传播。

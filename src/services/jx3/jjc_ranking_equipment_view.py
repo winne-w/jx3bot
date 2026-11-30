@@ -6,6 +6,7 @@ from copy import deepcopy
 import time
 import math
 from src.utils.jjc_equipment_work import BoundedEquipmentWork
+from src.utils.jjc_equipment_schema import ranking_member_revision
 
 from src.utils.jjc_equipment_read_diagnostics import report_equipment_read_failure
 
@@ -222,8 +223,7 @@ class JjcRankingEquipmentViewService:
             if before and before.get("ranking_display_kind") == "historical":
                 raise EquipmentViewError("historical")
             scope = self._scope()
-            revision = content_revision({"scope": scope, "members": [{k: m.get(k) for k in
-                ("rank", "name", "server", "score", "kungfu", "kungfu_id", "lane", "global_id", "display_identity_id", "identity_id", "display_locator")} for m in members]})
+            revision = ranking_member_revision(scope, members)
             view = await self._bounded_build(timestamp=timestamp, members=members, scope=scope, member_revision=revision)
             view["_publication_expected"] = expected
             return view

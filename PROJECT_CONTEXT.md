@@ -194,6 +194,18 @@ JJC 大橙武以 `weapon_quality == 5`（接受字符串或整数）且武器名
 
 新client只拉indicator/history，复用共享签名构造与异步HttpClient，service共享纯心法判定，singletons仅装配且按需校验配置。默认6小时刷新、24小时最大可用、48小时上榜追踪，可覆盖的三个环境变量分别为 `JJC_KUNGFU_REFRESH_SECONDS`、`JJC_KUNGFU_MAX_STALE_SECONDS`、`JJC_KUNGFU_TRACK_SECONDS`。仅一个部署实例启用消费者，Mongo原子领取不保证多实例全局请求限速。配置/回滚与测试见README、runbook及change；2026-11-06已按用户授权发布并开启生产两开关，初始预热持续进行；生产时效和覆盖率以实际快照为准，发布证据见change内deployment.md。
 
+### JJC 排名身份验证与本地心法兜底
+
+`JJC_RANKING_VERIFIED_IDENTITY_ENABLED` 与 `JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED` 默认均为 `0`，支持环境变量和私有 `runtime_config.json`；每轮统计开始冻结开关，配置改动后重启。只影响默认当前榜的新统计，显式历史 `tag` 保留兼容算法，GET 读取和后台刷新不会重写旧结算榜。历史结算榜重算须另行授权。
+
+新增 `jjc_ranking_identity_evidence.py` 将原始榜单定位与数字 `global_id` 做本轮只读关联；`jjc_ranking_history_repo.py` 有界读取原始 `jjc_match_detail` 并比较两次完整相关观测；`jjc_ranking_local_kungfu.py` 按已验证数字身份在 `max(赛季起点, anchor-14天)` 至 anchor 内选最近10胜，以至少3票且严格过半判心法。已经验证同一数字身份后，旧名字、旧服和旧局部角色ID可用于该角色自己的历史局；仅拆与该局server相等的末尾`·server`，保留`@...`。历史别名不能授权当前查询、合并画像或复制权威缓存。
+
+合法实时缓存仍优先；实时失败用结构化 `query_now_outcome` 区分上游错误与身份、租约、版本及不确定发布，完整性错误不能被兜底掩盖。本地结果只冻结在本轮成员，标记 `kungfu_freshness=local_history`、`kungfu_source=local_match_history`、`kungfu_acquisition=local`，不写 `role_identities.jjc_kungfu`、不推进队列代次或同步水位，`verified_at/publish_version` 不冒充实时验证。无当前display binding时心法可成功，装备仍未知。
+
+新完整快照满足 `fresh+stale+local_history+unknown=total`；`kungfu_cache.coverage=(fresh+stale)/total`，`classification_coverage` 为全部合法已分类成员占比。旧成员缺freshness不能补成fresh或unknown；无法由同一成员集还原时缓存覆盖率为null/未记录。共享 `ranking_member_revision` 对旧指纹保持兼容，对新证据、来源和观测时间绑定版本。公开输出只保留最小来源、窗口、样本时间、算法、样本数/票数及至多10个match ID，内部身份定位和原始证据不公开。
+
+发布须同时更新后端、`public/index.html`、`public/jjc-ranking-stats.html` 与 `public/jjc-equipment-view.js`。先发布读兼容，核验只读证据后分阶段开关；回滚保留含新字段的快照并使用支持local_history的reader。实现、测试与交付状态见 `openspec/changes/jjc-ranking-verified-identity-local-fallback/`，以其中acceptance/delivery实际记录为准。
+
 ### JJC 排名统计强制队首同步
 
 每次实际排名统计为范围内有效角色发起独立同步请求，包含心法未知成员；同轮即时与保存补偿共用运行标识，复用榜单 cache_time 的下一轮仍可重新排队。冷却/完成/失败立即 queued，已排队移动至最新排名批次队首；不因 priority>=1 跳过。禁用角色仍跳过，syncing 仅持久化最新待请求，在有效租约释放或过期恢复时合并补排一次，不抢占当前执行。全局暂停仍生效，查询保存快照不入队。
