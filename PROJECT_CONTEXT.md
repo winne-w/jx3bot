@@ -144,6 +144,10 @@ python -m py_compile <相关 service/storage 文件>
 - 生成阶段性执行计划时，写入 `docs/exec-plans/active/` 并同步更新 `docs/exec-plans/index.md`；相关代码提交后，才可将计划移入 `docs/exec-plans/completed/` 并更新索引。
 - 新需求采用 OpenSpec change 时，方案、执行计划、规格 delta、测试、review、验收文档之间口径必须一致；验收后先同步进 `openspec/specs/`，再归档 change。
 
+## 心法对阵胜方筛选（2026-11-30）
+
+`POST /api/jjc/matchups/search` 新增可选 `winner_side=all/a/b`，默认all，至少一侧心法非空才能指定胜方。按配置匹配方向和既有won字段在分页及全部facet前裁剪；镜像阵容单场不重复，统计、总数、缺分数及列表一致。页面支持URL、交换跟随阵容、重置和在途响应失效，明确提示筛选后统计口径。无字段/索引/配置/依赖或上游变更；实现0a59215已部署并完成真实API/UI验收，4worker及配置守卫正常。方案、测试、独立review、发布与回滚记录见 `openspec/changes/archive/2026-11-30-jjc-matchup-winner-filter/`，PR #25已由用户合并（main 4462aff）。正式合同见 `openspec/specs/jjc-matchup-statistics/spec.md`。两版本各139项本功能测试通过，扩大回归中角色历史旧7个错误在未修改main独立复现并单列。
+
 ## 已知遗留问题
 
 - 多处仍使用 `print()` 而非结构化日志，详见 `docs/exec-plans/active/refactor-plan.md`。新代码使用 `nonebot.logger` 或 `loguru`，不要继续新增 `print()`。

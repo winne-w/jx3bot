@@ -18,6 +18,8 @@
 
 ## Completed
 
+- `../../openspec/changes/archive/2026-11-30-jjc-matchup-winner-filter/tasks.md`: 心法对阵可选配置A/B获胜筛选；双版本测试、独立review及最小补丁线上API/UI验收通过，PR #25。
+
 - `completed/jjc-seasons-503-optimization-plan.md`: JJC 赛季列表接口（`?action=seasons`）503 排查与四层优化（Mongo 复合索引、服务端聚合、services 层短 TTL+Singleflight 缓存、前端退避重试与防重入）
 
 - `completed/jjc-ranking-missing-kungfu-dm-plan.md`: JJC 排名定时任务缺失心法名单改私聊管理员计划；两轮独立 Review 通过，38 项 Python 3.9 单测通过。
