@@ -83,3 +83,7 @@ python -m unittest tests.test_jjc_ranking_local_history_view tests.test_jjc_rank
 日志在工作区私有 `_diagnostics/2026-11-30-verified-identity-public-view/`：py313.log、py39.log、py313-related.log、py39-related.log、baseline-stats-repo-py313.log。此处记录测试退出结果和限制，不含凭据或完整生产响应。
 
 尚需在最终验收记录补齐：独立代码review闭环、合并后双解释器与生产叠加组合验证、实际主表查询explain/预算、生产两开关状态、HTTP/QQ/worker及新快照观察。固定33人真实诊断集并不保证满足新14天最近胜场规则，8名冲突者缺证明保持未知是正确结果。
+
+## 最终执行结果
+
+034af87：Python3.9/3.13各381 tests OK；实际生产Python3.9.9私有配置叠加128 tests OK（2 Node unavailable skips，本机Node已通过）；24个改动Python文件双版本编译OK，显式本地27029随机库Mongo通过。较宽992测保留32 failures/6 errors，与原基线869测对照candidate_only=[]；这不是全套绿色。独立review追加的原榜globalId、原始replay type/G/side、两入口display auth/rate/scope及Retry-After、V1/V2内部证据裁剪、共享描述性team形态均有定向回归。日志及命令在私有release诊断目录，线上结果见delivery.md。

@@ -1,6 +1,6 @@
 # 排名身份验证与本地心法兜底验收记录
 
-日期：2026-11-30。状态：实施阶段记录，尚不宣称独立代码review、PR或生产发布完成。用户已授权按R3修改代码、测试、review、发布线上环境并提交PR；历史结算榜重算不在本次范围。后续主执行者在完成对应步骤后追加实际证据，不覆盖原始设计review记录。
+日期：2026-11-30。状态：技术交付完成；代码、测试、独立review、PR及生产发布均完成，未冒充人工业务验收。用户已授权按R3修改代码、测试、review、发布线上环境并提交PR；历史结算榜重算不在本次范围。后续主执行者在完成对应步骤后追加实际证据，不覆盖原始设计review记录。
 
 ## 已实现范围
 
@@ -21,14 +21,28 @@
 | stats repo扩展回归 | 4项既有断言失败已基线复现 | 具体测试及日志见test-plan，不能宣称全套全绿 |
 | 文档 | README/README-Docker/PROJECT_CONTEXT/runbook/architecture/database-design与R3状态同步 | 两开关、来源、两覆盖率、旧快照及JS同步发布已说明 |
 
-其他新增模块的最终合并验证、真实隔离Mongo、生产补丁叠加与只读explain由主执行者记录后补齐；本文不从某一切片的通过推断全功能已通过。测试与基线对照日志位于私有 `_diagnostics/2026-11-30-verified-identity-public-view/`。
+最终合并验证、真实隔离Mongo、生产配置叠加与只读explain已完成，以下补录覆盖早期切片记录，不从单一切片推断全功能。测试与基线对照日志位于私有 `_diagnostics/2026-11-30-verified-identity-public-view/`。
 
 ## 发布与回滚门槛
 
-发布必须包括两份排名HTML与public/jjc-equipment-view.js，并保留生产独立已发布样式/配置；先读兼容再分阶段开启新生成。独立代码review闭环、最终提交/PR、生产allowlist哈希/备份、运行配置守卫、业务HTTP/QQ连接/4worker及新统计来源计数仍需实际记录，完成前不将对应tasks勾选。
+发布必须包括两份排名HTML与public/jjc-equipment-view.js，并保留生产独立已发布样式/配置；先读兼容再分阶段开启新生成。独立代码review、PR、生产哈希/备份及业务HTTP/QQ/4worker检查已完成；实际启用和验证见delivery.md，不通过发布重写旧统计。
 
 回滚关闭新开关并使用支持local_history的reader，保留新快照、原始对局、权威缓存及队列代次；不删字段伪造旧统计。若需回滚到不兼容reader或修订旧结算榜，须另行授权兼容迁移/完整重建协议。
 
 ## 正确性与覆盖边界
 
 Mongo4.4 standalone双次完整相关观测不保证原子snapshot、无ABA或上游全量；迟到局留到下一轮，旧快照不追改。33人诊断集不是恢复人数承诺，缺少独立身份、完整原始证据或近期胜场多数时保持未知。线上403环境差异不被本次实现绕过，也不能简单归为token无效。
+
+## 最终合并与生产验证
+
+最终业务代码SHA：`034af8764f3dac6c37e312f8c88f88a4f6062f19`；后续提交仅补文档。基线：`1f1d5a2c2151349a51d8e811b68524892578bfc2`。PR：[#28](https://github.com/winne-w/jx3bot/pull/28)，保持打开、不合并。
+
+Python3.9与3.13各381项定向测试通过，覆盖真实隔离Mongo、前端Node、HTTP公共投影及两实时入口控制信号；24个改动Python文件双版本编译通过。生产容器Python3.9.9，实际私有config/runtime叠加候选代码的隔离目录128测通过（2项Node缺失跳过，本机对应Node测试已通过）。较宽992测仍有32 failures/6 errors，均在未改基线对照出现，candidate-only失败为空；不宣称全仓绿色。补改最后小增量后重跑381项及生产组合。
+
+三个未参与实现的review上下文全部静态PASS，四个根因闭环；最终覆盖验收51文件。参见[代码评审](code-review.md)，完整Harness CLEAR、人工业务验收和平台人工批准未被伪造。
+
+生产已安装上述代码并将两新flag设为1。备份与hash守卫齐备；先在生产解释器编译，重启单个机器人容器，HTTP业务status=0后同步静态文件。启动完成、QQ websocket连接、4worker在线且syncing；旧榜单、轻量读取、条件化动态读取、赛季和列表均正常，两份HTML与JS均200且gzip。原私有配置仅定向增加两flag，不覆盖凭据；compose不变。
+
+33人固定诊断集使用最终算法零外呼只读验证：21人有强证明且可分类，8人缺证明，4人原始证据冲突。保留未知符合验收边界；旧结算快照未重写。上线仅影响此后新统计，不声称已经产生新完整结算榜。生产直连上游403的环境差异未绕过。
+
+私有证据目录为工作区`_diagnostics/2026-11-30-verified-identity-release/`，含targeted-final39/313、production-combination、baseline-comparison、production-verification、production-capability、installed-all-missing-preflight、发布文件hash及覆盖verify。无token/原始认证配置进入Git。

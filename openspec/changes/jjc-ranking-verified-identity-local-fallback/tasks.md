@@ -12,10 +12,10 @@
 - [x] 主agent集成配置、默认排名分支、兼容纯实时路径与只读证据；完整验收仍以下列验证为门槛。
 - [x] 公共视图新增13用例在Python3.9/开发解释器通过；相关169用例在开发解释器通过，既有失败已与基线对照。
 - [x] 同步PROJECT_CONTEXT、README、README-Docker、runbook、architecture、database-design及change的实施状态；不提前修改代码review结论。
-- [ ] Python3.9/开发解释器、隔离Mongo及前端定向验证，生产基线叠加组合验证。
-- [ ] 按agent-code-review拉取最新规范，独立功能/安全切片评审并闭环全部阻断。
-- [ ] 绿色提交、创建GitHub PR，备份生产allowlist/配置守卫并受控发布，开启两项能力并验收。
-- [ ] 记录生产接口/进程/worker/新快照行为、风险及回滚，保持PR打开供用户审核。
+- [x] Python3.9/开发解释器、隔离Mongo及前端定向验证，生产基线叠加组合验证。
+- [x] 按agent-code-review拉取最新规范，独立功能/安全切片评审并闭环全部阻断。
+- [x] 绿色提交、创建GitHub PR，备份生产allowlist/配置守卫并受控发布，开启两项能力并验收。
+- [x] 记录生产接口/进程/worker/新快照行为、风险及回滚，保持PR打开供用户审核。
 
 ## Surprises & Discoveries
 
@@ -33,7 +33,7 @@
 
 ## Outcomes & Retrospective
 
-实现及公共兼容切片已完成，独立代码review、全量集成门槛、PR与生产验收仍按Progress和acceptance逐项记录，不将设计通过当作交付完成。本轮不是历史结算榜重建授权，旧快照只读；修复默认新统计。覆盖人数以真实证据和新算法为准，不保证33人全部恢复。
+实现、双版本测试、三路独立代码review、PR及生产发布均已完成；代码版本034af87，具体命令、发现闭环及线上结果见code-review、acceptance和delivery。宽回归存量失败不宣称全绿，人工业务验收与PR合并仍由owner处理。本轮不是历史结算榜重建授权，旧快照只读；修复默认新统计。覆盖人数以真实证据和新算法为准，不保证33人全部恢复。
 
 ## Context and Orientation
 
@@ -60,3 +60,7 @@ jjc_kungfu_refresh.py增加query_now_outcome并贯通_execute/_publish；保留�
 至少覆盖I01-I15、K01-K19及两开关/缓存模式组合，执行相关role identity、ranking kungfu/history、refresh、force sync、stats repo/router/frontend、equipment view/reader/schema、QQ renderer和导航回归。Python3.9编译和单测、开发解释器单测；真实Mongo仅显式本地27029随机库；测试和部署命令精确日志写入私有_diagnostics。
 
 验收必须证明：当前映射仍拒绝同名误绑；已验证G接受旧match_locator；本地fallback相对阶段开始不新增实时缓存/代次；V2纯统计与公共来源不丢失；新四项计数守恒与旧reader兼容；原始源及身份变化不发布旧证据；生产开启后下一轮统计使用新能力，旧结算榜不追改。PR URL、提交/生产文件hash、部署状态与未覆盖外部项记录acceptance.md和delivery.md。
+
+## 最终技术交付记录
+
+2026-11-30基于最新main整合，功能与独立安全四轮审查闭环FI-001/002/003、PUB-001。最终双版本各381测，生产实际配置组合128测（2项Node跳过）。生产开启两flag，HTTP/QQ及4worker正常，已保存结算榜不重算；PR #28保持打开。末次新增公共投影工具和display helper均纳入发布白名单。共同描述性team不作阵营声明的实测形态在B/胜场/C统一处理。

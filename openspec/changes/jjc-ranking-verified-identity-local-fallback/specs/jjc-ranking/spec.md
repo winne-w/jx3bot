@@ -1,6 +1,6 @@
 # 提议规格 delta：排名身份验证与本地心法兜底
 
-状态：R3已授权实施的规格delta，尚未完成验收及合入基线；实际进度见本change的tasks/test-plan/acceptance。
+状态：R3已授权实施的规格delta，技术验证和生产发布已完成，已同步规格基线；人工业务验收与PR合并由owner处理；实际进度见本change的tasks/test-plan/acceptance。
 
 本delta仅适用于默认当前榜新生成的统计，且按开关启用；显式历史tag和读取已保存快照不启用新算法。心法表示采集时可观察的近期心法，不声称严格归属结算周。
 
@@ -79,3 +79,8 @@
 - WHEN 新快照包含local_history成员
 - THEN QQ、HTTP和网页均保留来源及样本观测时间，统计与冻结成员、revision一致
 - AND 动态装备覆盖不得修改冻结心法或继承冲突身份装备
+
+#### Scenario: 共同描述性队名不代表阵营
+- WHEN 六名回放玩家均有相同非数值team描述且没有显式team_id/teamId
+- THEN 不能把这段描述当作单侧阵营声明，仍用原始详情及同场身份连接验证所属队伍和胜负
+- AND 数值side、显式side ID、不同标签的矛盾及原始类型/数字身份冲突仍拒绝
