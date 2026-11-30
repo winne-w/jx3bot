@@ -26,7 +26,7 @@ class LocalKungfuTests(unittest.IsolatedAsyncioTestCase):
         pinyins = {10081: "bingxin", 10080: "yunshang"}
         return {"status": "ok", "samples": [
             {"match_id": 100 + n, "match_time": self.anchor - n - 1,
-             "kungfu_id": value, "kungfu": pinyins[value]}
+             "kungfu_id": value, "kungfu": pinyins[value], "roster_complete": True}
             for n, value in enumerate(ids)],
             "window_start": self.scope["season_start"], "window_end": self.anchor,
             "observed_from": self.anchor + 99, "observed_to": self.anchor + 100,
@@ -49,8 +49,40 @@ class LocalKungfuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["kungfu_history_evidence"]["observed_at"], self.anchor - 1)
         self.assertEqual(result["kungfu_history_evidence"]["sample_count"], 3)
         self.assertEqual(result["kungfu_history_evidence"]["winning_count"], 3)
+        self.assertEqual(result["kungfu_history_evidence"]["algorithm"], "recent_wins_v2")
+        self.assertEqual(result["kungfu_history_evidence"]["algorithm_version"], 2)
+        self.assertEqual(result["kungfu_history_evidence"]["scope"], self.scope)
+        self.assertEqual(result["kungfu_history_evidence"]["partial_roster_count"], 0)
+        self.assertEqual(result["kungfu_history_evidence"]["partial_roster_match_ids"], [])
         self.assertEqual((self.member, self.verified), (member, verified))
         self.assertEqual([call[0] for call in self.repo.method_calls], ["read_recent_wins"])
+
+    async def test_partial_rosters_count_all_sampled_wins_without_changing_majority(self):
+        data = self.observation([10081] * 6 + [10080] * 4)
+        for index in (0, 6, 9):
+            data["samples"][index]["roster_complete"] = False
+        self.repo.read_recent_wins.return_value = data
+        before = copy.deepcopy(data)
+        result = await self.resolve()
+        self.assertTrue(result["found"])
+        evidence = result["kungfu_history_evidence"]
+        self.assertEqual((evidence["sample_count"], evidence["winning_count"]), (10, 6))
+        self.assertEqual(evidence["partial_roster_count"], 3)
+        self.assertEqual(evidence["partial_roster_match_ids"], [100, 106, 109])
+        self.assertEqual(evidence["observed_at"], self.anchor - 1)
+        self.assertEqual(before, data)
+
+    async def test_roster_flag_requires_explicit_boolean_for_every_sample(self):
+        for flag in (None, 0, 1, "false", "true", [], {}):
+            data = self.observation([10081] * 3)
+            data["samples"][1]["roster_complete"] = flag
+            self.repo.read_recent_wins.return_value = data
+            with self.subTest(flag=flag):
+                self.assertEqual((await self.resolve())["reason"], "evidence_conflict")
+        data = self.observation([10081] * 3)
+        data["samples"][1].pop("roster_complete")
+        self.repo.read_recent_wins.return_value = data
+        self.assertEqual((await self.resolve())["reason"], "evidence_conflict")
 
     async def test_unverified_or_cross_scope_identity_never_reads_history(self):
         verified = copy.deepcopy(self.verified)

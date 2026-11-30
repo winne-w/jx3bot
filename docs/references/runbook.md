@@ -435,7 +435,9 @@ curl -X POST "https://qike.rickchen.cn/jx3bot/api/jjc/ranking-stats/synced-role-
 
 离线定向回归：`python -m unittest tests.test_jjc_ranking_history_repo tests.test_jjc_ranking_identity_evidence tests.test_tuilan_ranking_evidence_client tests.test_jjc_ranking_local_kungfu tests.test_jjc_kungfu_outcomes tests.test_jjc_ranking_verified_fallback_integration tests.test_jjc_ranking_local_history_view tests.test_jjc_data_center_navigation`。用Python3.9和开发解释器运行，fake测试不得外呼；真实Mongo仅显式本地27029随机测试库。测试状态与已复现基线失败见本change的test-plan/acceptance，不以方案review通过替代测试证据。
 
-部分对局排查先直接只读主表，避免使用可能触发水合迁移的缓存读取入口。分别核对detail/replay人数、请求与响应比赛ID、目标原定位及数字G；只有不完整记录时应为`evidence_incomplete`，其可见G仍须与其他完整见证判重。精确整数0/字符串`"0"`的缺失哨兵不能扩展为接受bool/浮点0/不同正数ID，B的0比赛ID局不授权，strict胜场与远程C不因此放宽。回源也缺第六人时保留真实原文，不补造玩家，不跳坏局改变最近10胜分母；重置seen队列仍可能命中旧缓存，不能当作源数据已修复。
+部分对局排查先直接只读主表，避免使用可能触发水合迁移的缓存读取入口。分别核对detail/replay人数、请求与响应比赛ID、目标原定位及数字G。身份B只有部分记录时仍为`evidence_incomplete`，可见G须与其他完整见证判重；B/C授权不放宽。精确整数0/字符串`"0"`局部ID哨兵不能扩展为接受bool/浮点0/不同正数ID，B的0比赛ID局不授权，个人取样与远程C仍拒错误比赛ID。
+
+个人心法采用新v2口径：本人身份已独立验证且同场详情/回放唯一连接，比赛模式/ID/时间、本人胜负及胜场心法可靠时，其他玩家少行仍作为本人的正常胜场，不能因阵容资料不齐过滤；本人缺失或不可靠仍未知、不补第11胜。回源仍少第六人时保留已见真实原文，不补造玩家或假定实际只上场5人；重置seen队列也不等于源修复。新证据和网页记录部分阵容样本数量；完整阵容对阵统计不能改用个人资格。reader兼容v1/2，回滚分类器必须保留v2 reader，禁止删已发布证据或重算旧榜。业务1e6bc57已于2026-11-30 21:38+08发布，技术验收及回退见`openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/`，本段优先于旧阶段全场人数门槛说明。
 
 在线身份桥接只从原榜zone/server/game_role_id发起indicator，空role_info或返回错人须停止该角色的history桥接。旧同名画像、旧SK01及旧榜单连续出现不能替代原榜ID的强关联；不得用候选ID偷换原请求。2026-11-30逐人证据与剩余阻塞、发布验证见同change的`remaining12-evidence.md`、`remaining12-delivery.md`。此排查不重算历史结算榜，也不授权群消息。
 

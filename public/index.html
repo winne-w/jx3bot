@@ -3185,7 +3185,12 @@
                 && evidence.observed_at > 0 ? formatTime(evidence.observed_at) : "未记录";
             const count = Number.isInteger(evidence.sample_count) && evidence.sample_count >= 0 && evidence.sample_count <= 10
                 ? ` · ${evidence.sample_count}场胜局` : "";
-            return `本地历史推断 · 最近样本 ${observed}${count}`;
+            const partial = evidence.algorithm === "recent_wins_v2" && evidence.algorithm_version === 2
+                && Number.isInteger(evidence.sample_count) && evidence.sample_count <= 10
+                && Number.isInteger(evidence.partial_roster_count) && evidence.partial_roster_count > 0
+                && evidence.partial_roster_count <= evidence.sample_count
+                ? ` · 含${evidence.partial_roster_count}场阵容资料不齐` : "";
+            return `本地历史推断 · 最近样本 ${observed}${count}${partial}`;
         }
 
         function resolveRankingKungfuIconId(member) {

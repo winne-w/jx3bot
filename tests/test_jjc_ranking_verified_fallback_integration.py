@@ -252,7 +252,7 @@ class RankingVerifiedFallbackIntegrationTests(unittest.IsolatedAsyncioTestCase):
         history = SimpleNamespace(read_recent_wins=AsyncMock(return_value={
             "status": "ok", "samples": [
                 {"match_id": 100 + n, "match_time": NOW - n - 1,
-                 "kungfu": "冰心诀", "kungfu_id": 10081} for n in range(3)],
+                 "kungfu": "冰心诀", "kungfu_id": 10081, "roster_complete": True} for n in range(3)],
             "window_start": NOW - 14 * 86400, "window_end": NOW,
             "observed_from": NOW, "observed_to": NOW,
             "fingerprint": "historical-vote-observation"}))

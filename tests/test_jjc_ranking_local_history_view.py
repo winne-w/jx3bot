@@ -43,7 +43,110 @@ def view(members):
         member_revision=ranking_member_revision(SCOPE, members))
 
 
+def partial_history_member(rank=1, partial_ids=(101,)):
+    row = history_member(rank)
+    row["kungfu_history_evidence"].update(algorithm="recent_wins_v2", algorithm_version=2,
+        partial_roster_count=len(partial_ids), partial_roster_match_ids=list(partial_ids))
+    return row
+
+
 class LocalHistoryPublicViewTests(unittest.TestCase):
+    def test_v1_history_reader_and_public_projection_keep_legacy_evidence_unchanged(self):
+        original = history_member()
+        before = deepcopy(original)
+        snapshot = view([original])
+        member_revision = snapshot["member_revision"]
+        self.assertIs(validate_equipment_view(snapshot), snapshot)
+        public = public_equipment_view(snapshot)["members"][0]["kungfu_history_evidence"]
+        self.assertEqual("recent_wins_v1", public["algorithm"])
+        self.assertNotIn("partial_roster_count", public)
+        self.assertNotIn("partial_roster_match_ids", public)
+        self.assertEqual(before, original)
+        self.assertEqual(member_revision, ranking_member_revision(SCOPE, [original]))
+
+    def test_v1_missing_version_remains_readable_but_explicit_wrong_versions_are_rejected(self):
+        row = history_member()
+        row["kungfu_history_evidence"].pop("algorithm_version")
+        candidate = view([row])
+        self.assertIs(validate_equipment_view(candidate), candidate)
+        public = public_equipment_view(candidate)["members"][0]["kungfu_history_evidence"]
+        self.assertNotIn("algorithm_version", public)
+        self.assertNotIn("partial_roster_count", public)
+        for version in (True, "1", 1.0, 2, None):
+            row = history_member()
+            row["kungfu_history_evidence"]["algorithm_version"] = version
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                validate_equipment_view(view([row]))
+
+    def test_v2_history_reader_and_public_projection_preserve_bounded_partial_metadata(self):
+        for partial_ids in ((), (101,), (101, 102, 103)):
+            row = partial_history_member(partial_ids=partial_ids)
+            snapshot = view([row])
+            self.assertIs(validate_equipment_view(snapshot), snapshot)
+            public = public_equipment_view(snapshot)["members"][0]["kungfu_history_evidence"]
+            self.assertEqual("recent_wins_v2", public["algorithm"])
+            self.assertEqual(2, public["algorithm_version"])
+            self.assertEqual(len(partial_ids), public["partial_roster_count"])
+            self.assertEqual(list(map(str, partial_ids)), public["partial_roster_match_ids"])
+            self.assertNotIn("global_id", public)
+            self.assertNotIn("raw", public)
+
+    def test_v2_history_reader_rejects_malformed_partial_metadata_and_version(self):
+        invalid = [
+            {"partial_roster_count": value} for value in (True, "1", 1.0, -1, 4, None)
+        ] + [
+            {"partial_roster_match_ids": value}
+            for value in (None, "101", [], [101, 101], [999], [True], [1.0])
+        ] + [
+            {"algorithm_version": value} for value in (True, "2", 1, 3, None)
+        ] + [{"algorithm": "recent_wins_v3"},
+             {"partial_roster_count": 2, "partial_roster_match_ids": [101, "101"]},
+             {"partial_roster_count": 2, "partial_roster_match_ids": [101, 999]}]
+        for changes in invalid:
+            row = partial_history_member()
+            row["kungfu_history_evidence"].update(changes)
+            candidate = view([row])
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validate_equipment_view(candidate)
+        for field in ("partial_roster_count", "partial_roster_match_ids"):
+            row = partial_history_member()
+            row["kungfu_history_evidence"].pop(field)
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                validate_equipment_view(view([row]))
+
+    def test_v2_partial_metadata_is_bound_by_existing_revisions(self):
+        before = view([partial_history_member()])
+        after = view([partial_history_member(partial_ids=(102,))])
+        self.assertNotEqual(before["member_revision"], after["member_revision"])
+        self.assertNotEqual(before["equipment_view_revision"], after["equipment_view_revision"])
+        candidate = deepcopy(before)
+        candidate["members"][0]["kungfu_history_evidence"]["partial_roster_match_ids"] = [102]
+        candidate["equipment_view_revision"] = equipment_view_revision(candidate)
+        with self.assertRaisesRegex(ValueError, "classification_revision"):
+            validate_equipment_view(candidate)
+
+    def test_v2_partial_evidence_survives_bootstrap_omit_statistics_and_revocation(self):
+        from src.services.jx3.jjc_ranking_equipment_view import JjcRankingEquipmentViewService
+        snapshot = view([partial_history_member()])
+        member = snapshot["members"][0]
+        revoked = apply_revocations(snapshot, [{"timestamp": TIMESTAMP, "scope": SCOPE,
+            "member_revision": snapshot["member_revision"], "binding_revision": member.get("binding_revision"),
+            "rank": 1, "reason": "binding_invalid", "confirmed_at": CHECKED_AT+1}])
+        for frozen in (snapshot, revoked):
+            context = {"summary": {}, "frozen_source": "local_win_v2", "complete": True,
+                "frozen_view": frozen, "member_revision": frozen["member_revision"], "scope": SCOPE,
+                "ranking_display_kind": "current", "members": frozen["members"]}
+            for omit in (False, True):
+                payload = JjcRankingEquipmentViewService._project_frozen_payload(TIMESTAMP, context, None, omit, [])
+                public = payload["equipment_view"]["members"][0]
+                self.assertEqual(1, public["kungfu_history_evidence"]["partial_roster_count"])
+                self.assertEqual(["101"], public["kungfu_history_evidence"]["partial_roster_match_ids"])
+                self.assertEqual("山居剑意", public["kungfu"])
+                self.assertNotIn("ranking_identity_evidence", public)
+                if frozen is revoked:
+                    self.assertEqual("unknown", public["local_win_packet"]["equipment_state"])
+                    self.assertIsNone(public["local_win_packet"]["match_id"])
+
     def test_public_projection_retains_only_history_display_evidence(self):
         original = history_member()
         snapshot = view([original])
@@ -172,6 +275,30 @@ class LocalHistoryPublicViewTests(unittest.TestCase):
         self.assertIn("本地推断 1", coverage)
         self.assertIn("本地历史推断", history)
         self.assertIn("at:123", history)
+
+    def test_frontend_history_label_shows_partial_count_and_preserves_v1_copy(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node required for frontend contract")
+        content = Path("public/jjc-ranking-stats.html").read_text(encoding="utf-8")
+        self.assertEqual(content, Path("public/index.html").read_text(encoding="utf-8"))
+        source = "function renderKungfuHistoryLabel(" + content.split("function renderKungfuHistoryLabel(", 1)[1].split("function resolveRankingKungfuIconId(", 1)[0]
+        rows = [public_equipment_view(view([partial_history_member()]))["members"][0],
+                public_equipment_view(view([partial_history_member(partial_ids=())]))["members"][0],
+                public_equipment_view(view([history_member()]))["members"][0]]
+        for value in (True, "1", 1.5, -1, 4):
+            row = deepcopy(rows[0])
+            row["kungfu_history_evidence"]["partial_roster_count"] = value
+            rows.append(row)
+        script = "function formatTime(value) { return 'at:' + value; }\n" + source
+        script += "\nconsole.log(JSON.stringify(" + json.dumps(rows) + ".map(renderKungfuHistoryLabel)));"
+        result = subprocess.run([node, "-e", script], check=True, capture_output=True, text=True)
+        labels = json.loads(result.stdout)
+        self.assertIn("含1场阵容资料不齐", labels[0])
+        self.assertIn("3场胜局", labels[0])
+        self.assertIn("at:" + str(CHECKED_AT-300), labels[0])
+        for label in labels[1:]:
+            self.assertNotIn("阵容资料不齐", label)
 
     def test_qq_coverage_names_local_inference_without_freshening_match_time(self):
         from src.renderers.jx3.jjc_ranking import _coverage_label

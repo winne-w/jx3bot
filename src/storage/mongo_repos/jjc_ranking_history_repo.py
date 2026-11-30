@@ -309,6 +309,12 @@ def validate_replay_consistency(detail: Dict[str, Any], replay: Dict[str, Any], 
 
 def winning_sample(document: Dict[str, Any], global_id: str, scope: Dict[str, Any],
                    start: float, end: float) -> Optional[Dict[str, Any]]:
+    """Sample one independently verified target without inventing missing peers.
+
+    Visible contradictions invalidate the observation. A partial roster can
+    supply a vote only when this target's same-match identity, victory and
+    kungfu are all known. Missing target data never means an excluded loss.
+    """
     detail, replay = match_parts(document)
     mid = numeric_id(document.get("match_id"))
     stamp = timestamp(detail.get("match_time"))
@@ -319,32 +325,52 @@ def winning_sample(document: Dict[str, Any], global_id: str, scope: Dict[str, An
             raise HistoryEvidenceError("evidence_conflict")
     if document.get("season_id") not in (None, "", scope["season_id"]):
         raise HistoryEvidenceError("evidence_conflict")
-    rows = detail_rosters(detail)
-    validate_replay_consistency(detail, replay)
-    if any(type(team.get("won")) is not bool for _, team, _ in rows):
+    validate_replay_consistency(detail, replay, allow_incomplete=True)
+    # An explicit mode declaration is required independently of player counts.
+    # The shared validator already rejects every present contradictory value.
+    basic = detail.get("basic_info") or {}
+    declared = [container.get(field) for container in (detail, basic)
+                for field in ("type", "match_type", "pvp_type") if container.get(field) not in (None, "")]
+    declared.extend(replay.get(field) for field in ("match_type", "pvp_type")
+                    if replay.get(field) not in (None, ""))
+    if not declared:
+        raise HistoryEvidenceError("evidence_incomplete")
+    teams = [detail[side] for side in ("team1", "team2") if isinstance(detail.get(side), dict)]
+    if any("won" in team and type(team["won"]) is not bool for team in teams):
         raise HistoryEvidenceError("evidence_conflict")
-    if detail["team1"]["won"] and detail["team2"]["won"]:
+    if sum(team.get("won") is True for team in teams) > 1:
         raise HistoryEvidenceError("evidence_conflict")
-    players = replay.get("players")
-    if not isinstance(players, list) or len(players) != 6 or any(not isinstance(p, dict) for p in players):
-        raise HistoryEvidenceError("evidence_conflict")
+    players = replay.get("players") or []
     targets = [p for p in players if player_global_id(p, replay=True) == global_id]
+    if not targets:
+        raise HistoryEvidenceError("evidence_incomplete")
     if len(targets) != 1:
         raise HistoryEvidenceError("evidence_conflict")
-    team, player = connect_replay_player(detail, targets[0], global_id)
+    connection = connect_replay_player(detail, targets[0], global_id, allow_incomplete=True)
+    if connection is None:
+        raise HistoryEvidenceError("evidence_incomplete")
+    team, player = connection
+    if "won" not in team:
+        raise HistoryEvidenceError("evidence_incomplete")
+    kid = numeric_id(player.get("kungfu_id"))
+    replay_kid = targets[0].get("kungfu_id")
+    known_replay_kid = numeric_id(replay_kid)
+    if kid and known_replay_kid and kid != known_replay_kid:
+        raise HistoryEvidenceError("evidence_conflict")
     if team["won"] is False:
         return None
-    kid = numeric_id(player.get("kungfu_id"))
     spec = KUNGFU_BY_ID.get(int(kid)) if kid else None
     raw_name = player.get("kungfu")
     if (spec is None or not isinstance(raw_name, str)
             or raw_name.strip() not in (spec.name, spec.pinyin)):
         raise HistoryEvidenceError("evidence_conflict")
-    replay_kid = targets[0].get("kungfu_id")
     if replay_kid not in (None, "") and numeric_id(replay_kid) != kid:
         raise HistoryEvidenceError("evidence_conflict")
+    roster_complete = (len(players) == 6 and len(teams) == 2
+                       and all(isinstance(team.get("players_info"), list)
+                               and len(team["players_info"]) == 3 for team in teams))
     return {"match_id": int(mid), "match_time": stamp, "kungfu": spec.name,
-            "kungfu_id": spec.id,
+            "kungfu_id": spec.id, "roster_complete": roster_complete,
             "match_locator": {"server": player.get("server"),
                 "name": player_locator(player)[1], "role_id": numeric_id(targets[0].get("role_id"))}}
 
