@@ -21,7 +21,17 @@
 
 R1冻结提交f054c16的功能与独立安全review均阻断SEC-PARTIAL-01：目标replay缺G时同场连接详情的G/zone约束被提前continue遗漏。Root独立静态确认后修复：先连接并加入详情G、核对区服，再处理缺G导致的不完整；不新增授权资格。新增4组测试方法覆盖同/异G、缺字段、完整/部分阵容、区服及独立授权边界，先复现后验证修复。R1生产Python组合161项通过也不能反证此缺口；最终源必须重新运行并按新HEAD复评。
 
-待完成后追加新固定提交、R2独立功能与安全review结论、生产Python组合验证、部署hash/配置守卫及健康检查结果。此处不提前声称已上线或全部12人恢复。
+最终业务提交为`ca3264af1b082ed8ff849b9f136f10d6116502c0`。R2功能Reviewer与独立安全Reviewer均静态PASS，SEC-PARTIAL-01已关闭；全PR覆盖声明验收57文件通过，47份未变证据在R1继承、10文件重读；R2继承51份、6文件增量/影响重读。最新Harness远端main两轮均为`f0f0b11a8459bcc9d6a757d8122c1fe62ac26c9c`，分别于12:14:50Z及12:32:30Z重新拉取，规则哈希相同。中央六节报告、finding及覆盖回执保留在私有诊断目录的review-r1/review-r2；静态评审未执行项目代码，不冒充人工批准、完整Harness CLEAR或业务最终验收。
+
+真实生产Python3.9.9使用候选archive及私有配置隔离组合验证：绑定ca3264a，165项测试通过，2项因生产无Node跳过；Node已在本地两版本414/最终418项范围实际执行。组合验证不连接生产Mongo进行测试写入，候选和私有配置副本位于权限受限隔离目录，不进入Git。
+
+2026-11-30 20:39（北京时间）完成发布，发布ID为`remaining12-ca3264af1b08`。仅替换身份service和历史repo两文件；发布前核对before哈希、私有精确备份、生产Python预编译，停容器后再次核对before，启动就绪后核对after。身份模块after SHA256为`b3b5237a25b91636d2569d813815ac9f9c0a2fb9a41dfb83a23718bc29bff0f0`，历史repo为`533ca22a724aec9d9e4c30fdc20187e2929984a49bb09f2a3fb0981c760b9328`；config/runtime/compose哈希均未变，两开关仍为1，没有修改静态资源或原始对局。
+
+发布后直接导入已安装代码、无候选覆盖复验，4人身份均通过，奶花妹妹/难受/偷吃蟑螂药各10胜样本分别为离经易道/孤锋诀/灵素；威龙仍为evidence_incomplete。原缺失33人仍为25身份/24分类，旧21人无回归，旧summary原文哈希不变。3份原始主表BSON与发布前备份逐一摘要相同。8人此前逐人在线结果不变成身份成功证明，也未强填候选数字G。
+
+真实公网HTTP的旧/精简读取、bootstrap成员revision、动态装备全量/条件unchanged、赛季/列表及静态页面均200且业务成功；同一旧榜两份读取的冻结内容/manifest一致。应用启动完成、QQ OneBot WebSocket已连接，4个worker均online且syncing；以本轮发布开始时间切分的启动日志Traceback为0。未发送任何群消息。原始回执为私有诊断目录中的deploy.log、production-verification.json、installed-all-missing-preflight.jsonl与integrity.json。
+
+PR #28保留打开、不合并；后续文档提交只补本节等交付事实，业务源码与上述已审已部署版本保持相同。
 
 ## 剩余数据阻塞与撤销边界
 

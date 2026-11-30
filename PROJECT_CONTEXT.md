@@ -200,7 +200,7 @@ JJC 大橙武以 `weapon_quality == 5`（接受字符串或整数）且武器名
 
 新增 `jjc_ranking_identity_evidence.py` 将原始榜单定位与数字 `global_id` 做本轮只读关联；`jjc_ranking_history_repo.py` 有界读取原始 `jjc_match_detail` 并比较两次完整相关观测；`jjc_ranking_local_kungfu.py` 按已验证数字身份在 `max(赛季起点, anchor-14天)` 至 anchor 内选最近10胜，以至少3票且严格过半判心法。已经验证同一数字身份后，旧名字、旧服和旧局部角色ID可用于该角色自己的历史局；仅拆与该局server相等的末尾`·server`，保留`@...`。历史别名不能授权当前查询、合并画像或复制权威缓存。
 
-部分历史详情/回放与明确身份冲突分开：所有可见字段及原榜定位对应数字身份仍参加判重，部分记录不作为授权见证，其他完整一致见证可授权；仅部分证据返回`evidence_incomplete`。最近10胜取样仍要求完整3+3与6人回放，不跳坏局补更老胜场。2026-11-30原始回源3场均为3+2详情、5人回放，未以缺失源覆盖主表；8个原榜定位在线indicator为7个空角色及1个错人，不按历史同名候选强绑。具体见change内`remaining12-evidence.md`，交付结果另记。
+部分历史详情/回放与明确身份冲突分开：所有可见字段及原榜定位对应数字身份仍参加判重，部分记录不作为授权见证，其他完整一致见证可授权；仅部分证据返回`evidence_incomplete`。最近10胜取样仍要求完整3+3与6人回放，不跳坏局补更老胜场。2026-11-30原始回源3场均为3+2详情、5人回放，未以缺失源覆盖主表；8个原榜定位在线indicator为7个空角色及1个错人，不按历史同名候选强绑。第二阶段ca3264a已于当日20:39发布，新增3人心法可恢复，威龙身份通过但坏胜局阻断心法；原缺失33人累计24可分类，旧21无回归。两版本各418项、生产组合165项通过（生产2 Node skip、本地已测），独立功能/安全review闭环，HTTP/QQ/4worker及原始数据/旧榜不变验证通过。明细见change内`remaining12-evidence.md`及`remaining12-delivery.md`，旧结算榜未重算。
 
 合法实时缓存仍优先；实时失败用结构化 `query_now_outcome` 区分上游错误与身份、租约、版本及不确定发布，完整性错误不能被兜底掩盖。本地结果只冻结在本轮成员，标记 `kungfu_freshness=local_history`、`kungfu_source=local_match_history`、`kungfu_acquisition=local`，不写 `role_identities.jjc_kungfu`、不推进队列代次或同步水位，`verified_at/publish_version` 不冒充实时验证。无当前display binding时心法可成功，装备仍未知。
 
