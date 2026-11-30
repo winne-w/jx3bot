@@ -15,6 +15,14 @@ from src.storage.mongo_repos.jjc_ranking_history_repo import (
 
 PERSONAL_PROJECTION = {**PROJECTION, "_id": 0, "data.match_id": 1, "data.match_time": 1,
     "data.season_id": 1, "data.detail.season_id": 1, "data.detail.basic_info.start_time": 1}
+# Every declaration inspected below must survive the real Mongo projection.
+for _prefix in ("data", "data.detail", "data.detail.basic_info", "data.replay.data"):
+    for _field in ("pvp_type", "match_type", "type"):
+        PERSONAL_PROJECTION[_prefix + "." + _field] = 1
+for _prefix in ("data", "data.detail", "data.detail.basic_info"):
+    for _field in ("match_time", "start_time"):
+        PERSONAL_PROJECTION[_prefix + "." + _field] = 1
+PERSONAL_PROJECTION["data.replay.data.season_id"] = 1
 for _side in ("team1", "team2"):
     for _field in ("person_id", "mmr", "equipment_snapshot_hash"):
         PERSONAL_PROJECTION["data.detail." + _side + ".players_info." + _field] = 1
@@ -86,6 +94,7 @@ class JjcRankingPersonalHistoryRepo:
             for source in (data, detail, replay):
                 if source.get("match_id") not in (None, "") and positive(source["match_id"]) != latest["match_id"]:
                     raise ValueError("personal_weapon_match_conflict")
+            for source in (document, data, detail, replay):
                 if source.get("season_id") not in (None, "", scope["season_id"]):
                     raise ValueError("personal_weapon_season_conflict")
             times = [source[k] for source in (data, detail, basic) for k in ("match_time", "start_time")

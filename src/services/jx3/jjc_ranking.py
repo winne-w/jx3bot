@@ -484,6 +484,15 @@ class JjcRankingService:
             return {**result, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
                     "kungfu_unknown_reason": "classification_unavailable"}
 
+    def _apply_personal_history_cooldown(self, round_context: Dict[str, Any]) -> None:
+        if not round_context.get("personal_history_stopped") or self.kungfu_query_service is None:
+            return
+        until = round_context.get("personal_history_cooldown_until")
+        if type(until) not in (int, float) or not math.isfinite(until):
+            until = time.time() + 300
+        self.kungfu_query_service.cooldown_until = max(
+            getattr(self.kungfu_query_service, "cooldown_until", 0), until)
+
     async def _query_ranking_member_with_personal_fallback(
         self, member: Dict[str, Any], identity: Optional[Dict[str, Any]],
         policy: KungfuPolicy, anchor: float, *, raw_player: Dict[str, Any], ranking_tag: Any,
@@ -495,11 +504,9 @@ class JjcRankingService:
         SK01, but current identity/publication integrity and upstream stops
         always win. This path never grants a numeric identity or write rights.
         """
-        if round_context.get("personal_history_stopped") and self.kungfu_query_service is not None:
-            # The evidence adapter and realtime client have separate clocks and
-            # cooldowns. Carry an observed stop across both entry paths.
-            self.kungfu_query_service.cooldown_until = max(
-                getattr(self.kungfu_query_service, "cooldown_until", 0), time.time() + 300)
+        # The evidence adapter and realtime client have separate clocks and
+        # cooldowns. Carry the observed deadline across both entry paths.
+        self._apply_personal_history_cooldown(round_context)
         round_context.pop("personal_history_gate", None)
         result = await self._query_ranking_member_with_local_fallback(
             member, identity, policy, anchor, identity_enabled=identity_enabled,
@@ -534,9 +541,7 @@ class JjcRankingService:
             personal = await self.personal_history_service.resolve(
                 copy.deepcopy(member), provenance, dict(policy.scope), anchor,
                 request_context=round_context)
-            if round_context.get("personal_history_stopped") and self.kungfu_query_service is not None:
-                self.kungfu_query_service.cooldown_until = max(
-                    getattr(self.kungfu_query_service, "cooldown_until", 0), time.time() + 300)
+            self._apply_personal_history_cooldown(round_context)
             if not await self._ranking_identity_unchanged(identity):
                 return {**member, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
                         "classification_metadata_version": 1, "kungfu_unknown_reason": "identity_changed"}
@@ -1706,6 +1711,12 @@ class JjcRankingService:
                     for field in _RANKING_KUNGFU_FIELDS:
                         if field in kungfu_info:
                             ranking_member[field] = copy.deepcopy(kungfu_info[field])
+                if kungfu_info.get("kungfu_freshness") == "personal_history":
+                    packet = kungfu_info["local_win_packet"]
+                    ranking_member.update(
+                        weapon_name=packet.get("weapon_name"), weapon_quality=packet.get("weapon_quality"),
+                        weapon_icon=packet.get("weapon_icon"), teammates=[], teammates_checked=False,
+                        global_role_id=None)
                 kungfu_results.append(ranking_member)
                 if self._should_enqueue_ranking_member_immediately(
                     member=ranking_member,
@@ -1785,6 +1796,8 @@ class JjcRankingService:
                                 healer_first_rank[kungfu] = i + 1
                             healer_members[kungfu].append(
                                 {
+                                    **({"found": True, "kungfu": kungfu} if
+                                       player_item.get("kungfu_freshness") == "personal_history" else {}),
                                     "rank": i + 1,
                                     "server": player_item.get("server", "未知"),
                                     "name": player_item.get("name", "未知"),
@@ -1810,6 +1823,8 @@ class JjcRankingService:
                                 tank_first_rank[kungfu] = i + 1
                             tank_members[kungfu].append(
                                 {
+                                    **({"found": True, "kungfu": kungfu} if
+                                       player_item.get("kungfu_freshness") == "personal_history" else {}),
                                     "rank": i + 1,
                                     "server": player_item.get("server", "未知"),
                                     "name": player_item.get("name", "未知"),
@@ -1835,6 +1850,8 @@ class JjcRankingService:
                                 dps_first_rank[kungfu] = i + 1
                             dps_members[kungfu].append(
                                 {
+                                    **({"found": True, "kungfu": kungfu} if
+                                       player_item.get("kungfu_freshness") == "personal_history" else {}),
                                     "rank": i + 1,
                                     "server": player_item.get("server", "未知"),
                                     "name": player_item.get("name", "未知"),

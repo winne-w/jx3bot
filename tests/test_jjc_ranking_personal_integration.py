@@ -151,7 +151,12 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 identity_enabled=True, fallback_enabled=True, round_context=self.context)
         self.personal.resolve.assert_not_awaited()
 
-    async def test_full_statistics_freezes_real_personal_source_and_self_weapon_without_authority(self):
+    def test_personal_retry_after_deadline_is_preserved_across_clients(self):
+        self.service._apply_personal_history_cooldown({"personal_history_stopped": True,
+            "personal_history_cooldown_until": NOW + 400})
+        self.assertEqual(NOW + 400, self.service.kungfu_query_service.cooldown_until)
+
+    async def personal_statistics(self, equipment_enabled=1):
         from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
         from src.services.jx3.jjc_ranking_equipment_view import JjcRankingEquipmentViewService
         from src.services.jx3.jjc_ranking_equipment import public_equipment_view
@@ -181,7 +186,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         flags = {"JJC_RANKING_KUNGFU_CACHE_ENABLED": 1, "JJC_KUNGFU_REFRESH_ENABLED": 0,
                  "JJC_RANKING_VERIFIED_IDENTITY_ENABLED": 1,
                  "JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED": 1,
-                 "JJC_RANKING_LOCAL_WIN_EQUIPMENT_ENABLED": 1}
+                 "JJC_RANKING_LOCAL_WIN_EQUIPMENT_ENABLED": equipment_enabled}
         queue = SimpleNamespace(enqueue_ranking_member=AsyncMock())
         with ExitStack() as stack:
             for key, value in flags.items():
@@ -191,8 +196,16 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch("src.services.jx3.jjc_ranking.JjcSyncRepo", return_value=queue))
             stack.enter_context(patch.object(JjcRankingService, "resolve_ranking_kungfus", new=AsyncMock(return_value=resolved)))
             stack.enter_context(patch.object(JjcRankingService, "_query_ranking_member_with_local_fallback", side_effect=old))
-            actual = await service.get_ranking_kungfu_data({"cache_time": ANCHOR, "defaultWeek": 48, "data": [raw_row()]})
+            raw = raw_row()
+            raw["personInfo"]["globalRoleId"] = "SK01-legacy-locator-must-not-be-restored"
+            actual = await service.get_ranking_kungfu_data({"cache_time": ANCHOR, "defaultWeek": 48, "data": [raw]})
         self.assertNotIn("error", actual)
+        return actual, service, equipment, queue, request, identities, inspect, snapshots
+
+    async def test_full_statistics_freezes_real_personal_source_and_self_weapon_without_authority(self):
+        from src.services.jx3.jjc_ranking_equipment import public_equipment_view
+        from src.utils.jjc_equipment_schema import validate_equipment_view
+        actual, _, _, queue, request, identities, inspect, snapshots = await self.personal_statistics()
         frozen = actual["equipment_view"]
         validate_equipment_view(frozen)
         row = frozen["members"][0]
@@ -215,3 +228,32 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], identities.calls)
         self.assertEqual([], inspect.calls)
         self.assertEqual([], snapshots.calls)
+
+    async def test_v1_personal_writer_preserves_weapon_and_can_later_build_frozen_view(self):
+        from src.storage.mongo_repos.jjc_ranking_stats_repo import JjcRankingStatsRepo
+        from src.utils.jjc_equipment_schema import validate_equipment_view
+        from tests.test_jjc_ranking_personal_history import SCOPE as scope, ANCHOR
+        actual, service, equipment, queue, request, identities, inspect, snapshots = await self.personal_statistics(0)
+        self.assertNotIn("equipment_view", actual)
+        summary = service._build_summary_payload(actual)
+        details = service._build_detail_payloads(actual["kungfu_statistics"])
+        doc = next(d for d in details if d["range"] == "top_50" and d["lane"] == "healer")
+        row = doc["members"][0]
+        self.assertIs(row["found"], True)
+        self.assertEqual("灵素", row["kungfu"])
+        self.assertEqual("本人测试紫武", row["weapon_name"])
+        self.assertEqual(4, row["weapon_quality"])
+        summary.update(timestamp=ANCHOR, schema_version=1, current_season=scope["season_id"],
+                       ranking_display_kind="current", kungfu_cache_scope=scope)
+        cursor = MagicMock()
+        cursor.max_time_ms.return_value = cursor
+        cursor.to_list = AsyncMock(return_value=[doc])
+        db = SimpleNamespace(jjc_ranking_stat_summaries=SimpleNamespace(find_one=AsyncMock(return_value=summary)),
+            jjc_ranking_stat_details=SimpleNamespace(find=MagicMock(return_value=cursor)))
+        context = await JjcRankingStatsRepo(db=db).load_frozen_equipment_context(ANCHOR)
+        self.assertTrue(context["complete"])
+        frozen = await equipment.build_frozen_view(timestamp=ANCHOR, members=context["members"])
+        validate_equipment_view(frozen)
+        self.assertEqual("purple", frozen["members"][0]["local_win_packet"]["equipment_state"])
+        self.assertEqual([], frozen["members"][0]["local_win_packet"]["teammates"])
+        queue.enqueue_ranking_member.assert_not_awaited()

@@ -301,6 +301,88 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                 source, ranking_personal_provenance(raw_row(), 48), SCOPE, ANCHOR, request_context=context)
             self.assertFalse(result["found"]); request.assert_not_awaited()
 
+    async def test_retry_after_400_is_shared_and_persists_into_next_round_at_301(self):
+        now = [NOW]
+        for field in ("retry_after", "retry_after_seconds"):
+            with self.subTest(field=field):
+                now[0] = NOW
+                context = {}
+                request = AsyncMock(return_value={"code": 429, field: 400})
+                service = RankingPersonalHistoryService(FakeRepo(), request, clock=lambda: now[0])
+                await service.resolve(member(), ranking_personal_provenance(raw_row(), 48), SCOPE, ANCHOR,
+                    request_context=context)
+                self.assertEqual(context["personal_history_cooldown_until"], NOW+400)
+                self.assertEqual(context["retry_after"], 400)
+                now[0] = NOW+301
+                next_context = {}
+                await service.resolve(member(), ranking_personal_provenance(raw_row(), 48), SCOPE, ANCHOR,
+                    request_context=next_context)
+                self.assertEqual(request.await_count, 1)
+                self.assertEqual(next_context["personal_history_cooldown_until"], NOW+400)
+
+    async def test_invalid_retry_values_are_normalized_before_shared_publication(self):
+        for value, delay in ((True, 300), (float("nan"), 300), (float("inf"), 300),
+                             (-1, 300), (0, 300), (None, 300), ({}, 300), ("bad", 300), (999999, 3600)):
+            with self.subTest(value=value):
+                context = {}
+                service = RankingPersonalHistoryService(FakeRepo(), AsyncMock(return_value={
+                    "code": 429, "retry_after": value}), clock=lambda: NOW)
+                await service.resolve(member(), ranking_personal_provenance(raw_row(), 48),
+                    SCOPE, ANCHOR, request_context=context)
+                self.assertEqual(context["retry_after"], delay)
+                self.assertEqual(context["personal_history_cooldown_until"], NOW+delay)
+
+    async def test_adapter_remaining_delay_is_preserved_and_waiting_round_cannot_bypass_own_cooldown(self):
+        from src.infra.tuilan_ranking_evidence_client import RankingEvidenceError
+        context = {}
+        service = RankingPersonalHistoryService(FakeRepo(), AsyncMock(side_effect=
+            RankingEvidenceError("upstream_cooldown", retry_after=99)), clock=lambda: NOW+301)
+        await service.resolve(member(), ranking_personal_provenance(raw_row(), 48),
+            SCOPE, ANCHOR, request_context=context)
+        self.assertEqual(context["personal_history_cooldown_until"], NOW+400)
+        entered, finish = asyncio.Event(), asyncio.Event()
+        async def blocked(endpoint, params):
+            entered.set(); await finish.wait()
+            return {"code": 429, "retry_after": 400}
+        request = AsyncMock(side_effect=blocked)
+        service = RankingPersonalHistoryService(FakeRepo(), request, clock=lambda: NOW)
+        first = asyncio.create_task(service.resolve(member(), ranking_personal_provenance(raw_row(), 48),
+            SCOPE, ANCHOR, request_context={}))
+        await entered.wait()
+        second_context = {}
+        second = asyncio.create_task(service.resolve(member(), ranking_personal_provenance(raw_row(), 48),
+            SCOPE, ANCHOR, request_context=second_context))
+        await asyncio.sleep(0); finish.set()
+        await asyncio.gather(first, second)
+        self.assertEqual(request.await_count, 1)
+        self.assertEqual(second_context["personal_history_cooldown_until"], NOW+400)
+
+    async def test_timeout_late_429_extends_both_service_and_adapter_cooldown(self):
+        from src.infra.tuilan_ranking_evidence_client import TuilanRankingEvidenceClient, RankingEvidenceError
+        from unittest.mock import patch
+        now, mono = [NOW], [0.0]
+        entered, finish, context = asyncio.Event(), asyncio.Event(), {}
+        async def blocked(*args, **kwargs):
+            entered.set(); await finish.wait()
+            return {"code": 429, "retry_after_seconds": 400}
+        http = SimpleNamespace(arequest_json=AsyncMock(side_effect=blocked))
+        adapter = TuilanRankingEvidenceClient(http, interval=0, clock=lambda: mono[0], timeout=3)
+        service = RankingPersonalHistoryService(FakeRepo(), adapter.request, clock=lambda: now[0], deadline_seconds=1)
+        with patch("src.infra.tuilan_ranking_evidence_client.build_tuilan_request", return_value=({}, "{}")):
+            result = await service.resolve(member(), ranking_personal_provenance(raw_row(), 48), SCOPE, ANCHOR,
+                request_context=context)
+            self.assertEqual(result["reason"], "personal_history_timeout")
+            self.assertTrue(entered.is_set()); self.assertTrue(service._owners)
+            finish.set(); await asyncio.gather(*list(service._owners))
+            self.assertEqual(context["personal_history_cooldown_until"], NOW+400)
+            self.assertEqual(adapter.cooldown_until, 400)
+            now[0], mono[0] = NOW+301, 301
+            await service.resolve(member(), ranking_personal_provenance(raw_row(), 48), SCOPE, ANCHOR,
+                request_context={})
+            with self.assertRaises(RankingEvidenceError):
+                await adapter.request("replay", {"match_id": 1})
+            self.assertEqual(http.arequest_json.await_count, 1)
+
     async def test_original_server_is_checked_at_anchor_not_current_ranking_server(self):
         raw = raw_row(); raw["personInfo"]["server"] = "新服"
         request = AsyncMock(return_value={"code": 0, "data": history_rows()})
@@ -324,6 +406,25 @@ def weapon_database():
 
 
 class RepoTests(unittest.IsolatedAsyncioTestCase):
+    async def test_root_season_conflict_keeps_kungfu_but_never_publishes_weapon(self):
+        for nested_season in (None, SCOPE["season_id"]):
+            with self.subTest(nested_season=nested_season):
+                db = weapon_database()
+                row = db.jjc_match_detail.rows[0]
+                row["season_id"] = "different-season"
+                if nested_season is not None:
+                    row["data"]["season_id"] = nested_season
+                    row["data"]["detail"]["season_id"] = nested_season
+                service = RankingPersonalHistoryService(JjcRankingPersonalHistoryRepo(db=db),
+                    AsyncMock(return_value={"code": 0, "data": history_rows()}), clock=lambda: NOW)
+                result = await service.resolve(member(), ranking_personal_provenance(raw_row(), 48), SCOPE, ANCHOR)
+                self.assertTrue(result["found"])
+                self.assertEqual("灵素", result["kungfu"])
+                self.assertEqual("unknown", result["local_win_packet"]["equipment_state"])
+                self.assertEqual("personal_weapon_season_conflict",
+                    result["local_win_packet"]["missing_reasons"]["weapon"])
+                self.assertEqual([], db.jjc_equipment_snapshot.calls)
+
     async def test_unique_account_history_tuple_reads_only_target_snapshot(self):
         db = weapon_database()
         latest = {"match_id": 20, "match_time": 19000, "kungfu_id": 10626,

@@ -8,6 +8,7 @@ import time
 from src.domain.kungfu_catalog import KUNGFU_BY_ID
 from src.domain.jjc_personal_history import (SOURCE, PACKET_SOURCE, digest, positive, finite_time,
     valid_scope, source_member, validate_provenance, validate_personal_member)
+from src.infra.tuilan_ranking_evidence_client import ranking_retry_after_seconds
 
 
 _KUNGFUS = {spelling: item for item in KUNGFU_BY_ID.values() for spelling in (item.name, item.pinyin)}
@@ -34,6 +35,7 @@ class RankingPersonalHistoryService:
         if not 0 < deadline_seconds <= 15:
             raise ValueError("invalid_personal_history_deadline")
         self.deadline_seconds = deadline_seconds
+        self.cooldown_until = 0.0  # Wall-clock deadline, shared across ranking rounds.
         self._slot = None
         self._owners = set()
 
@@ -42,6 +44,17 @@ class RankingPersonalHistoryService:
         reason = reason if reason in _REASONS else "personal_history_unavailable"
         return {"status": "unknown", "found": False, "kungfu": None, "kungfu_id": None,
                 "reason": reason, "kungfu_unknown_reason": reason}
+
+    def _remember_cooldown(self, context, reason, delay):
+        """Publish only normalized seconds and an absolute Unix stop deadline."""
+        now = self.clock()
+        existing = context.get("personal_history_cooldown_until")
+        if not finite_time(existing) or not now <= existing <= now + 3600:
+            existing = 0
+        self.cooldown_until = max(self.cooldown_until, existing, now + delay)
+        context.update(personal_history_stopped=True, personal_history_stop_reason=reason,
+            personal_history_cooldown_until=self.cooldown_until,
+            retry_after=max(1.0, self.cooldown_until - now))
 
     @staticmethod
     def _prefix(raw, scope, anchor):
@@ -113,6 +126,10 @@ class RankingPersonalHistoryService:
             if any(original[k] != expected[k] for k in original if k != "server"):
                 raise ValueError("personal_locator_conflict")
             context = request_context if isinstance(request_context, dict) else {}
+            if self.clock() < self.cooldown_until:
+                self._remember_cooldown(context, "upstream_cooldown", min(3600.0,
+                    max(1.0, self.cooldown_until - self.clock())))
+                raise ValueError("personal_history_paused")
             if any(context.get(k) for k in ("auth", "rate_limited", "paused", "stopped", "personal_history_stopped")):
                 raise ValueError("personal_history_paused")
             personal = context.setdefault("personal_history_budget", {"roles": 0})
@@ -154,20 +171,29 @@ class RankingPersonalHistoryService:
                     raise ValueError("personal_history_cancelled")
                 if context.get("personal_history_stopped"):
                     raise ValueError("personal_history_paused")
+                if self.clock() < self.cooldown_until:
+                    self._remember_cooldown(context, "upstream_cooldown", min(3600.0,
+                        max(1.0, self.cooldown_until - self.clock())))
+                    raise ValueError("personal_history_paused")
                 if time.monotonic() >= deadline:
                     raise ValueError("personal_history_timeout")
             def record_stop(value):
                 reason = None
+                delay = 300.0
                 if isinstance(value, dict):
                     statuses = [value.get(k) for k in ("code", "status_code", "http", "http_status")]
                     if any(code in (401, 403, 429) for code in statuses):
                         limited = 429 in statuses
                         reason = "personal_history_rate_limited" if limited else "personal_history_auth_failure"
                         context["rate_limited" if limited else "auth"] = True
+                        if limited:
+                            delay = ranking_retry_after_seconds(value, wall_clock=self.clock)
                 elif getattr(value, "code", None) == "upstream_cooldown":
                     reason = "upstream_cooldown"
+                    delay = ranking_retry_after_seconds({"retry_after_seconds": getattr(value, "retry_after", None)},
+                        wall_clock=self.clock)
                 if reason is not None:
-                    context.update(personal_history_stopped=True, personal_history_stop_reason=reason)
+                    self._remember_cooldown(context, reason, delay)
                 return reason
             async def observe():
                 check()
