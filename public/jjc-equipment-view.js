@@ -90,7 +90,19 @@
         return next;
     }
     function applyResponse(state, response) {
-        const next = clone(state), incoming = clone(response || {});
+        const incoming = response || {};
+        // Conditional success must refer to the exact unmasked view held here.
+        // Preserve the large immutable view and avoid clone/re-render work.
+        if (incoming.unchanged === true && !incoming.view && state.current
+            && incoming.equipment_view_revision === state.current.equipment_view_revision
+            && !incoming.reload_required && !incoming.retired && incoming.overlay_enabled !== false
+            && !incoming.read_failed && !(incoming.revocations || []).length && !(state.revocations || []).length
+            && !state.reloadRequired
+            && (incoming.current_member_revision == null || incoming.current_member_revision === state.manifest?.member_revision)
+            && (incoming.current_frozen_source == null || incoming.current_frozen_source === state.manifest?.frozen_source)) {
+            return {...state, failed: false};
+        }
+        const next = clone(state);
         next.revocations ||= [];
         for (const instruction of incoming.revocations || []) {
             if (!["binding_invalid", "data_inconsistent", "no_local_win"].includes(instruction.reason)) continue;
@@ -114,7 +126,10 @@
         }
         next.failed = false;
         if (incoming.overlay_enabled === false || incoming.retired) next.current = mask(next.frozen, next.revocations);
-        else if (incoming.view) {
+        else if (incoming.unchanged === true) {
+            if (!next.current || incoming.equipment_view_revision !== next.current.equipment_view_revision) next.failed = true;
+            next.current = mask(next.current, next.revocations);
+        } else if (incoming.view) {
             // A later successful verification may release this binding's mask,
             // even if content_revision is unchanged. A stale success cannot.
             next.revocations = next.revocations.filter(instruction => {
@@ -134,12 +149,13 @@
         async function tick() {
             if (!active || stopped || pending || timer != null) return;
             const context = options.getContext();
-            if (!context?.visible || context.exporting || context.tab === "peak-game" || !context.timestamp || !context.manifest) {schedule(15000); return;}
+            if (!context?.visible || context.exporting || context.tab === "peak-game" || !context.timestamp || !context.manifest) {schedule(30000); return;}
             const own = epoch, controller = new AbortController(); pending = controller;
             try {
                 const data = await options.fetchView({timestamp: context.timestamp,
                     expected_member_revision: context.manifest.member_revision,
-                    expected_frozen_source: context.manifest.frozen_source, signal: controller.signal});
+                    expected_frozen_source: context.manifest.frozen_source,
+                    expected_view_revision: context.expected_view_revision || undefined, signal: controller.signal});
                 const now = options.getContext();
                 if (!active || own !== epoch || controller.signal.aborted || !now.visible || now.exporting
                     || String(now.timestamp) !== String(context.timestamp) || canonical(now.manifest) !== canonical(context.manifest)) return;
@@ -150,10 +166,11 @@
             } finally {
                 pending = null;
                 if (own !== epoch) {if (active && !stopped) schedule(0);}
-                else schedule(failures ? Math.min(60000, 15000 * 2 ** failures) : 15000);
+                else schedule(failures ? Math.min(60000, 30000 * 2 ** failures) : 30000);
             }
         }
-        return {activate() {active = true; stopped = false; failures = 0; cancel(); tick();},
+        return {activate() {active = true; stopped = false; failures = 0; cancel();
+                if (options.getContext()?.deferInitial) schedule(30000); else tick();},
             suspend() {active = false; epoch++; cancel(); if (pending) pending.abort();}, tick};
     }
     return {CONTRACT: 2, equipmentStatistics, visibleMembers, applyResponse, freezeView, createPoller, hasApplicableRevocations};

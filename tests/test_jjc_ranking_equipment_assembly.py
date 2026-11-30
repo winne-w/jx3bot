@@ -19,6 +19,7 @@ from src.storage.mongo_repos.jjc_inspect_repo import JjcInspectRepo
 from src.storage.mongo_repos.jjc_match_snapshot_repo import JjcMatchSnapshotRepo
 from src.storage.mongo_repos.jjc_ranking_stats_repo import JjcRankingStatsRepo
 from src.storage.mongo_repos.role_identity_repo import RoleIdentityRepo
+from src.utils.jjc_equipment_schema import ValidatedEquipmentViewCache
 from tests.jjc_equipment_fixtures import SCOPE, TIMESTAMP, MEMBER_REVISION
 from tests.test_jjc_ranking_equipment_view import (
     Clock, FakeStats, FakeIdentities, FakeInspect, FakeSnapshots,
@@ -74,6 +75,7 @@ def actual_equipment_assembly(factory, host_override=""):
     namespace = {"cfg": cfg, "EquipmentReadRuntime": EquipmentReadRuntime,
         "JjcRankingEquipmentViewService": JjcRankingEquipmentViewService,
         "JjcRankingStatsRepo": JjcRankingStatsRepo, "RoleIdentityRepo": RoleIdentityRepo,
+        "ValidatedEquipmentViewCache": ValidatedEquipmentViewCache,
         "JjcInspectRepo": JjcInspectRepo, "JjcMatchSnapshotRepo": JjcMatchSnapshotRepo,
         "policy_from_config": lambda: deepcopy(SCOPE)}
     module = ast.Module(body=selected, type_ignores=[])

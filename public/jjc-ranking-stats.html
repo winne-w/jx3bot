@@ -1690,7 +1690,7 @@
     </div>
 
     <script src="jjc-common.js"></script>
-    <script src="jjc-equipment-view.js?contract=2"></script>
+    <script src="jjc-equipment-view.js?contract=2&amp;v=20261130"></script>
     <script>
         const BASE_API = "/jx3bot/api/jjc/ranking-stats";
         const SEASONS_API = `${BASE_API}?action=seasons`;
@@ -1797,26 +1797,51 @@
         const equipmentAPI = window.JjcEquipmentView?.CONTRACT === 2 ? window.JjcEquipmentView : null;
         let equipmentViewState = null, equipmentFrozenPayload = null, equipmentCommitting = false;
         let equipmentStopped = false;
+        // Capability is scoped to this loaded page, including snapshot switches.
+        let equipmentConditionalSupported = true;
         // Identity metadata only: never a display/export fallback.
         let equipmentRevocationBasis = null;
         let equipmentBootstrapReload = null, equipmentBootstrapEpoch = 0;
         const equipmentPoller = equipmentAPI?.createPoller({
             getContext: () => ({timestamp: currentStatsTimestamp, manifest: equipmentViewState?.manifest,
                 visible: document.visibilityState === "visible" && currentStats?.ranking_display_kind === "current",
-                tab: currentOuterTab, exporting: rankingDisplayExportDepth > 0}),
-            fetchView: async ({timestamp, expected_member_revision, expected_frozen_source, signal}) => {
+                tab: currentOuterTab, exporting: rankingDisplayExportDepth > 0,
+                deferInitial: Boolean(equipmentViewState?.current && !equipmentViewState?.failed),
+                expected_view_revision: !equipmentConditionalSupported || equipmentViewState?.revocations?.length ? null
+                    : equipmentViewState?.current?.equipment_view_revision}),
+            fetchView: async ({timestamp, expected_member_revision, expected_frozen_source, expected_view_revision, signal}) => {
                 const url = new URL(`${BASE_API}/equipment-view`, window.location.origin);
                 for (const [key, value] of Object.entries({timestamp, equipment_contract: 2, expected_member_revision, expected_frozen_source})) url.searchParams.set(key, value);
-                const response = await fetch(url, {cache: "no-store", signal});
-                const payload = await response.json();
-                if (!response.ok || payload.status_code !== 0) {
-                    const error = new Error(payload.status_msg || `HTTP ${response.status}`);
-                    error.revocations = payload.data?.revocations || []; throw error;
+                if (equipmentConditionalSupported && expected_view_revision) url.searchParams.set("expected_view_revision", expected_view_revision);
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    let response, payload;
+                    try {
+                        response = await fetch(url, {cache: "no-store", signal});
+                        payload = await response.json();
+                    } catch (error) {
+                        error.failureKind = "network";
+                        throw error;
+                    }
+                    // Older servers reject unknown parameters. Negotiate only
+                    // their explicit contract error; unrelated failures retain
+                    // the normal bounded polling backoff and error handling.
+                    if (attempt === 0 && url.searchParams.has("expected_view_revision")
+                        && response.status === 400 && payload.status_code !== 0 && payload.status_msg === "invalid_params") {
+                        equipmentConditionalSupported = false;
+                        url.searchParams.delete("expected_view_revision");
+                        continue;
+                    }
+                    if (!response.ok || payload.status_code !== 0) {
+                        const error = new Error(payload.status_msg || `HTTP ${response.status}`);
+                        error.failureKind = "server";
+                        error.revocations = payload.data?.revocations || []; throw error;
+                    }
+                    return payload.data;
                 }
-                return payload.data;
             },
             applyResponse: applyEquipmentResponse,
-            onError: error => applyEquipmentResponse({read_failed: true, revocations: error.revocations || []}),
+            onError: error => applyEquipmentResponse({read_failed: true, failure_kind: error.failureKind || "network",
+                revocations: error.revocations || []}),
             schedule: (fn, ms) => window.setTimeout(fn, ms), cancelSchedule: id => window.clearTimeout(id),
         });
         function suspendRankingDisplays() {
@@ -1945,6 +1970,19 @@
         }
         function applyEquipmentResponse(data) {
             if (!equipmentViewState || rankingDisplayExportDepth) return;
+            const previous = equipmentViewState;
+            const unchanged = data.unchanged === true && !data.view && previous.current
+                && data.equipment_view_revision === previous.current.equipment_view_revision
+                && !data.read_failed && !data.reload_required && !data.retired && data.overlay_enabled !== false
+                && !(data.revocations || []).length && !(previous.revocations || []).length
+                && !previous.reloadRequired
+                && (data.current_member_revision == null || data.current_member_revision === previous.manifest.member_revision)
+                && (data.current_frozen_source == null || data.current_frozen_source === previous.manifest.frozen_source);
+            if (unchanged) {
+                equipmentViewState = equipmentAPI.applyResponse(previous, data);
+                if (previous.failed) setStatus("装备资料检查已恢复，数据未变化");
+                return;
+            }
             const open = new Set([...grid.querySelectorAll("details[open]")].map(equipmentDetailKey));
             const focus = document.activeElement?.closest?.("[data-role-name]");
             const focusedName = focus?.dataset.roleName, focusedServer = focus?.dataset.roleServer;
@@ -1989,7 +2027,10 @@
             // Only a confirmed V2-to-legacy transition changes poller ownership.
             // Re-activating on every V2 commit would cancel its in-flight request.
             if (restoredLegacy) activateRankingDisplays();
-            if (data.read_failed) setStatus("装备资料检查失败，保留此前完整数据", "error");
+            if (data.read_failed) setStatus(data.failure_kind === "network"
+                ? "装备资料下载中断或网络异常，保留此前完整数据，稍后重试"
+                : "装备资料检查失败，保留此前完整数据", "error");
+            else if (previous.failed) setStatus("装备资料检查已恢复");
         }
         function renderLocalEquipmentDisplay(member) {
             const packet = member.local_win_packet || {}, icons = [];
@@ -3528,7 +3569,7 @@
         function buildReadUrl(timestamp) {
             const hasQuery = readApiBase.includes("?");
             const joiner = hasQuery ? "&" : "?";
-            return `${readApiBase}${joiner}timestamp=${encodeURIComponent(timestamp)}&equipment_contract=2`;
+            return `${readApiBase}${joiner}timestamp=${encodeURIComponent(timestamp)}&equipment_contract=2${equipmentAPI ? "&omit_statistics=true" : ""}`;
         }
 
         function buildSeasonHistoryUrl(season) {

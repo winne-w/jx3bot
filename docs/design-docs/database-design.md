@@ -1144,3 +1144,7 @@
 查询先按角色取有证书的最新胜场源 ID，同时完整收集未认证、当前异常及未来时间证据，再分块按物理 `_id` 读取原文并验证原文与元数据。每角色 limit 1 仅用于已证明合法胜场的最大值计算；异常证据不截断，最终全榜仍完整。源消失或版本变化使本次视图失败。
 
 新快照使用装备 schema 2；回滚优先关闭 LOCAL 开关并保留兼容 reader，不把新快照交给不识别 schema 2 的旧二进制，不清事实、队列和水位。
+
+### 排名快照读端缓存
+
+排名专用读repo可装配进程内已验证V2视图LRU（4条，最长60秒）。每次仍读取summary轻量投影，排除`equipment_view.members`、`equipment_view.ranges`和`kungfu_statistics`，重新校验元数据与缓存view绑定。冷缓存完整读取及校验，缓存键区分BSON文档ID类型、timestamp、成员/视图revision及view非内容元数据（包括checked_at/completed_at）；TTL到期完整重验。返回context持有独立副本。latest候选仍执行可读性筛选，不将缓存作为资格证明。不新增集合、字段、索引、TTL索引或迁移，不改变发布写入语义。

@@ -5,6 +5,7 @@ from collections import OrderedDict
 from copy import deepcopy
 import time
 import math
+from src.utils.jjc_equipment_work import BoundedEquipmentWork
 
 from src.utils.jjc_equipment_read_diagnostics import report_equipment_read_failure
 
@@ -38,19 +39,22 @@ class JjcRankingEquipmentViewService:
     def __init__(self, *, stats_repo, identity_repo, inspect_repo, snapshot_repo,
                  scope, dynamic_stats_repo=None, enabled=True, overlay_enabled=True, clock=time.time,
                  monotonic=time.monotonic, build_timeout=8, request_timeout=10,
-                 ttl=15, max_waiters=32):
+                 ttl=60, max_waiters=32):
         self.stats_repo, self.identity_repo = stats_repo, identity_repo
         self.dynamic_stats_repo = stats_repo if dynamic_stats_repo is None else dynamic_stats_repo
         self.inspect_repo, self.snapshot_repo = inspect_repo, snapshot_repo
         self.scope, self.enabled, self.overlay_enabled = scope, enabled, overlay_enabled
         self.clock, self.monotonic = clock, monotonic
         self.build_timeout, self.request_timeout = min(8, build_timeout), min(10, request_timeout)
-        self.ttl, self.max_waiters = min(15, ttl), min(32, max_waiters)
+        self.ttl, self.max_waiters = min(60, ttl), min(32, max_waiters)
         if min(self.build_timeout, self.request_timeout, self.ttl, self.max_waiters) <= 0:
             raise ValueError("invalid_equipment_budget")
         self._slot = None
         self._closed = False
         self._cache, self._revocations = OrderedDict(), OrderedDict()
+        self._frozen_payloads = OrderedDict()
+        self._cpu_work = BoundedEquipmentWork(max_pending=32)
+        self._public_views = OrderedDict()
         self._pending, self._waiters, self._owners = {}, {}, set()
         self._requests = set()
         self._read_flights, self._read_waiters = {}, {}
@@ -259,7 +263,7 @@ class JjcRankingEquipmentViewService:
         key = self._key(timestamp, context["scope"], context["member_revision"])
         cached = self._cache.get(key)
         if cached and self.monotonic() - cached[0] < self.ttl:
-            view = deepcopy(cached[1])
+            view = cached[1]
             bindings = await self._observe("binding_cached", self._bindings(context["members"]))
             if any(not good for good in bindings.values()):
                 cached = None
@@ -284,19 +288,44 @@ class JjcRankingEquipmentViewService:
                         task.cancel()
                         await asyncio.gather(task, return_exceptions=True)
             if not self._closed:
-                self._cache[key] = (self.monotonic(), deepcopy(view))
+                self._cache[key] = (self.monotonic(), view)
                 self._cache.move_to_end(key)
                 while len(self._cache) > 2:
                     self._cache.popitem(last=False)
+        public_key = id(view)
+        cached_public = self._public_views.get(public_key)
+        if cached_public is None or cached_public[0] is not view:
+            public = await self._cpu_work.run(public_equipment_view, view)
+            self._public_views[public_key] = (view, public)
+            while len(self._public_views) > 2:
+                self._public_views.popitem(last=False)
+        else:
+            self._public_views.move_to_end(public_key)
+            public = cached_public[1]
+        # Projection may yield to CPU workers. Requalify afterwards so a
+        # concurrently retired board is never promoted by that delayed work.
         response, fresh = await self._observe("qualify_after", self._qualify(timestamp, expected_member_revision, expected_frozen_source))
         if fresh is None or self._closed or not self._flag(self.enabled) or not self._flag(self.overlay_enabled):
             return response
-        response.update(overlay_enabled=True, checked_at=self.clock(), view=public_equipment_view(view),
+        response.update(overlay_enabled=True, checked_at=self.clock(), view=public,
                         revocations=self._revoked(key))
         return response
 
     @_owned_equipment_request
-    async def read_dynamic_view(self, *, timestamp, expected_member_revision, expected_frozen_source):
+    async def read_dynamic_view(self, *, timestamp, expected_member_revision, expected_frozen_source, expected_view_revision=None):
+        try:
+            return await asyncio.wait_for(self._read_dynamic_view(timestamp=timestamp,
+                expected_member_revision=expected_member_revision, expected_frozen_source=expected_frozen_source,
+                expected_view_revision=expected_view_revision), self.request_timeout)
+        except asyncio.CancelledError:
+            raise
+        except EquipmentViewError:
+            raise
+        except Exception:
+            key = self._key(timestamp, self._scope(), expected_member_revision)
+            raise EquipmentViewError("read_failed", revocations=self._revoked(key)) from None
+
+    async def _read_dynamic_view(self, *, timestamp, expected_member_revision, expected_frozen_source, expected_view_revision=None):
         if self._closed:
             raise EquipmentViewError("closed")
         response = {"timestamp": timestamp, "overlay_enabled": False, "retired": False,
@@ -320,6 +349,25 @@ class JjcRankingEquipmentViewService:
         self._read_waiters[flight_key] = self._read_waiters.get(flight_key, 0) + 1
         try:
             result = await self._observe("read", asyncio.wait_for(asyncio.shield(task), self.request_timeout))
+            view = result.get("view")
+            if result.get("overlay_enabled") and isinstance(view, dict):
+                revision = view["equipment_view_revision"]
+                answer = {k: v for k, v in result.items() if k != "view"}
+                answer["equipment_view_revision"] = revision
+                if expected_view_revision is not None and expected_view_revision == revision:
+                    answer.update(unchanged=True, view=None)
+                else:
+                    answer["view"] = view
+                answer = await self._cpu_work.run(deepcopy, answer)
+                key = self._key(timestamp, view["scope"], expected_member_revision)
+                answer["revocations"] = self._revoked(key)
+                if self._scope() != view["scope"]:
+                    answer.update(overlay_enabled=False, retired=True, reason="retired", view=None)
+                    answer.pop("unchanged", None)
+                if self._closed or not self._flag(self.enabled) or not self._flag(self.overlay_enabled):
+                    answer.update(overlay_enabled=False, reason="disabled", view=None)
+                    answer.pop("unchanged", None)
+                return answer
             return deepcopy(result)
         except asyncio.CancelledError:
             raise
@@ -339,71 +387,121 @@ class JjcRankingEquipmentViewService:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
 
+    @staticmethod
+    def _project_frozen_payload(timestamp, context, expected_view_revision, omit_statistics, instructions):
+        from src.services.jx3.jjc_ranking_equipment import apply_revocations, equipment_view_statistics
+        summary = context.get("summary") or {}
+        source = context.get("frozen_source", "legacy_v1")
+        revision = context.get("member_revision")
+        view = context.get("frozen_view")
+        if source == "local_win_v2":
+            if not context.get("complete") or not isinstance(view, dict):
+                raise EquipmentViewError("read_failed")
+            if instructions:
+                view = apply_revocations(view, instructions)
+            if (expected_view_revision is not None
+                    and expected_view_revision != view.get("equipment_view_revision")):
+                raise EquipmentViewError("version_mismatch")
+            public = public_equipment_view(view)
+            # Everything exposed as V2 statistics is derived from this exact
+            # public view; legacy outer fields are never copied into it.
+            payload = {k: deepcopy(summary[k]) for k in (
+                "generated_at", "ranking_cache_time", "default_week", "current_season",
+                "week_info", "ranking_display_kind", "refresh_degraded")
+                if k in summary and (summary[k] is None or type(summary[k]) in (str, int, float, bool))
+                and (type(summary[k]) is not float or math.isfinite(summary[k]))}
+            payload.update(timestamp=timestamp, schema_version=2,
+                current_season=public["scope"]["season_id"],
+                ranking_display_kind=context.get("ranking_display_kind", "current"),
+                kungfu_cache_scope=deepcopy(public["scope"]), equipment_source="local_win_v2",
+                equipment_complete=True, member_revision=revision, frozen_source=source,
+                equipment_view_revision=public["equipment_view_revision"], equipment_view=public,
+                **({} if omit_statistics else {"kungfu_statistics": equipment_view_statistics(public)}))
+        else:
+            if expected_view_revision is not None:
+                raise EquipmentViewError("version_mismatch")
+            # Schema1 has its original complete legacy source, not a
+            # fabricated local-win packet. The manifest only identifies its
+            # frozen roster for a later optional whole-board conversion.
+            payload = {k: deepcopy(v) for k, v in summary.items() if k not in (
+                "_id", "_publication_expected", "_sync_request")}
+            payload.update(timestamp=timestamp, frozen_source="legacy_v1")
+            if context.get("complete"):
+                payload["member_revision"] = revision
+                fields = ("rank", "name", "server", "score", "kungfu", "kungfu_id",
+                          "lane", "found", "binding_revision")
+                payload["equipment_members"] = [
+                    {k: deepcopy(m[k]) for k in fields if k in m
+                     and (m[k] is None or type(m[k]) in (str, int, float, bool))}
+                    for m in context.get("members") or []]
+            else:
+                payload.update(equipment_ineligible=True, equipment_reason="ineligible_legacy")
+        payload["bootstrap_manifest"] = {"timestamp": timestamp,
+            "member_revision": revision, "frozen_source": source,
+            "complete": bool(context.get("complete"))}
+        return payload
+
     @_owned_equipment_request
-    async def read_frozen_snapshot(self, timestamp, expected_view_revision=None):
+    async def read_frozen_snapshot(self, timestamp, expected_view_revision=None, *, omit_statistics=False):
+        """One deadline covers IO, copying and public projection work."""
+        try:
+            return await asyncio.wait_for(self._read_frozen_snapshot(timestamp, expected_view_revision,
+                omit_statistics=omit_statistics), self.request_timeout)
+        except asyncio.CancelledError:
+            raise
+        except EquipmentViewError:
+            raise
+        except Exception:
+            raise EquipmentViewError("read_failed") from None
+
+    async def _frozen_payload(self, timestamp, context, expected_view_revision, omit_statistics, instructions):
+        key = self._key(timestamp, context.get("scope"), context.get("member_revision"))
+        view = context.get("frozen_view")
+        if context.get("frozen_source") == "local_win_v2" and isinstance(view, dict):
+            # Fresh context is always fetched before considering this projection
+            # memo. Include public summary and non-content times, not just revision.
+            summary = context.get("summary") or {}
+            cache_key = content_revision({"timestamp": timestamp, "summary": {k: summary.get(k) for k in (
+                "generated_at", "ranking_cache_time", "default_week", "current_season", "week_info",
+                "ranking_display_kind", "refresh_degraded")},
+                "view_revision": view.get("equipment_view_revision"), "member_revision": context.get("member_revision"),
+                "scope": context.get("scope"), "kind": context.get("ranking_display_kind"),
+                "complete": context.get("complete"), "checked_at": view.get("checked_at"),
+                "completed_at": view.get("completed_at"), "instructions": instructions,
+                "omit_statistics": omit_statistics})
+            cached = self._frozen_payloads.get(cache_key)
+            if cached is not None:
+                self._frozen_payloads.move_to_end(cache_key)
+                if expected_view_revision is not None and expected_view_revision != cached.get("equipment_view_revision"):
+                    raise EquipmentViewError("version_mismatch")
+                return await self._cpu_work.run(deepcopy, cached)
+            payload = await self._cpu_work.run(self._project_frozen_payload,
+                timestamp, context, expected_view_revision, omit_statistics, instructions)
+            if not self._closed:
+                self._frozen_payloads[cache_key] = payload
+            while len(self._frozen_payloads) > 2:
+                self._frozen_payloads.popitem(last=False)
+            return await self._cpu_work.run(deepcopy, payload)
+        return await self._cpu_work.run(self._project_frozen_payload,
+            timestamp, context, expected_view_revision, omit_statistics, instructions)
+
+    async def _read_frozen_snapshot(self, timestamp, expected_view_revision=None, *, omit_statistics=False):
         """Project one complete frozen context; never fetch summary a second time."""
         if self._closed:
             raise EquipmentViewError("closed")
-        from src.services.jx3.jjc_ranking_equipment import (
-            apply_revocations, equipment_view_statistics,
-        )
         try:
             context = await asyncio.wait_for(
                 self.snapshot_read_repo().load_frozen_equipment_context(timestamp), self.request_timeout)
             if context is None:
                 return None
-            summary = context.get("summary") or {}
-            source = context.get("frozen_source", "legacy_v1")
-            revision = context.get("member_revision")
-            view = context.get("frozen_view")
-            if source == "local_win_v2":
-                if not context.get("complete") or not isinstance(view, dict):
-                    raise EquipmentViewError("read_failed")
-                key = self._key(timestamp, context["scope"], revision)
+            key = self._key(timestamp, context.get("scope"), context.get("member_revision"))
+            for attempt in range(2):
                 instructions = self._revoked(key)
-                if instructions:
-                    view = apply_revocations(view, instructions)
-                if (expected_view_revision is not None
-                        and expected_view_revision != view.get("equipment_view_revision")):
-                    raise EquipmentViewError("version_mismatch")
-                public = public_equipment_view(view)
-                # Everything exposed as V2 statistics is derived from this exact
-                # public view; legacy outer fields are never copied into it.
-                payload = {k: deepcopy(summary[k]) for k in (
-                    "generated_at", "ranking_cache_time", "default_week", "current_season",
-                    "week_info", "ranking_display_kind", "refresh_degraded")
-                    if k in summary and (summary[k] is None or type(summary[k]) in (str, int, float, bool))
-                    and (type(summary[k]) is not float or math.isfinite(summary[k]))}
-                payload.update(timestamp=timestamp, schema_version=2,
-                    current_season=public["scope"]["season_id"],
-                    ranking_display_kind=context.get("ranking_display_kind", "current"),
-                    kungfu_cache_scope=deepcopy(public["scope"]), equipment_source="local_win_v2",
-                    equipment_complete=True, member_revision=revision, frozen_source=source,
-                    equipment_view_revision=public["equipment_view_revision"], equipment_view=public,
-                    kungfu_statistics=equipment_view_statistics(public))
-            else:
-                if expected_view_revision is not None:
-                    raise EquipmentViewError("version_mismatch")
-                # Schema1 has its original complete legacy source, not a
-                # fabricated local-win packet. The manifest only identifies its
-                # frozen roster for a later optional whole-board conversion.
-                payload = {k: deepcopy(v) for k, v in summary.items() if k not in (
-                    "_id", "_publication_expected", "_sync_request")}
-                payload.update(timestamp=timestamp, frozen_source="legacy_v1")
-                if context.get("complete"):
-                    payload["member_revision"] = revision
-                    fields = ("rank", "name", "server", "score", "kungfu", "kungfu_id",
-                              "lane", "found", "binding_revision")
-                    payload["equipment_members"] = [
-                        {k: deepcopy(m[k]) for k in fields if k in m
-                         and (m[k] is None or type(m[k]) in (str, int, float, bool))}
-                        for m in context.get("members") or []]
-                else:
-                    payload.update(equipment_ineligible=True, equipment_reason="ineligible_legacy")
-            payload["bootstrap_manifest"] = {"timestamp": timestamp,
-                "member_revision": revision, "frozen_source": source,
-                "complete": bool(context.get("complete"))}
-            return payload
+                payload = await self._frozen_payload(timestamp, context, expected_view_revision, omit_statistics, instructions)
+                if self._revoked(key) == instructions:
+                    return payload
+            # Constant binding churn must fail safely within the shared deadline.
+            raise EquipmentViewError("read_failed", revocations=self._revoked(key))
         except asyncio.CancelledError:
             raise
         except EquipmentViewError:
@@ -429,6 +527,15 @@ class JjcRankingEquipmentViewService:
         self._read_waiters.clear()
         self._pending.clear()
         self._cache.clear()
+        self._frozen_payloads.clear()
+        self._public_views.clear()
+        # Real threads continue after cancelled awaiters. Drain their owners
+        # before the caller closes Mongo or the process releases this service.
+        await self._cpu_work.close()
+        memo = getattr(self.dynamic_stats_repo, "view_cache", None)
+        if memo is not None:
+            await memo.work.close()
+            memo.clear()
 
     async def close(self):
         # Exactly one cancellation pass: repeated close must not interrupt

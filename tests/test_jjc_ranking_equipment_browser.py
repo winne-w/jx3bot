@@ -62,6 +62,10 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.response_flags = {}
         self.equipment_view_requested = asyncio.Event()
         self.fail_dynamic = False
+        self.reject_conditional = False
+        self.dynamic_error_status = 503
+        self.dynamic_error_message = 'read_failed'
+        self.fail_network = False
         self.fail_bootstrap = False
         self.legacy_bootstrap = False
         self.extra_bootstraps = {}
@@ -140,8 +144,15 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
                 self.requests.append((path,deepcopy(query)))
                 if path.endswith('/equipment-view'):
                     self.equipment_view_requested.set()
+                    if self.fail_network:
+                        await route.abort('connectionreset')
+                        return
+                    if self.reject_conditional and 'expected_view_revision' in query:
+                        await route.fulfill(status=400,body=json.dumps({'status_code':1,'status_msg':'invalid_params','data':None}),
+                                            content_type='application/json')
+                        return
                     if self.fail_dynamic:
-                        await route.fulfill(status=503,body=json.dumps({'status_code':1,'status_msg':'read_failed',
+                        await route.fulfill(status=self.dynamic_error_status,body=json.dumps({'status_code':1,'status_msg':self.dynamic_error_message,
                             'data':{'read_failed':True,'revocations':deepcopy(self.response_flags.get('revocations',[]))}}),content_type='application/json')
                         return
                     data={"timestamp":self.frozen['timestamp'],"mode":"dynamic","overlay_enabled":True,
@@ -149,6 +160,9 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
                           "current_member_revision":self.bootstrap_manifest['member_revision'],
                           "current_frozen_source":self.bootstrap_manifest['frozen_source'],
                           "checked_at":self.view['checked_at'],"view":deepcopy(self.view),**deepcopy(self.response_flags)}
+                    if (query.get('expected_view_revision')==[self.view['equipment_view_revision']]
+                            and not self.response_flags):
+                        data.update(unchanged=True,view=None,equipment_view_revision=self.view['equipment_view_revision'])
                 elif path.endswith('/current-displays'):
                     data={'overlay_enabled':self.legacy_display_enabled,'timestamp':self.frozen['timestamp'],
                           'range':query.get('range',['top_1000'])[0],'items':[]}
@@ -185,6 +199,8 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
                             'status_msg':'equipment_contract_upgrade_required','data':None}),content_type='application/json')
                         return
                     data=deepcopy(self.extra_bootstraps.get(stamp)) if stamp in self.extra_bootstraps else self.bootstrap()
+                    if query.get('omit_statistics')==['true'] and data.get('equipment_view'):
+                        data.pop('kungfu_statistics',None)
                 else:
                     data=[]
                 await route.fulfill(body=json.dumps({'status_code':0,'status_msg':'success','data':data},ensure_ascii=False),
@@ -233,7 +249,9 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
                 page=await self.new_page(entry)
                 self.assertEqual('10',(await self.detail(page).locator('.bar-value').inner_text()).strip())
                 self.assertNotIn('999',await page.locator('#grid').inner_text())
-                self.assertTrue(self.views(),'complete dynamic view requested on initial page')
+                before=len(self.views())
+                await page.clock.fast_forward(30000);await self.settle(page)
+                self.assertGreater(len(self.views()),before,'complete bootstrap defers first dynamic request by 30 seconds')
                 params=self.views()[-1][1]
                 self.assertEqual(['2'],params['equipment_contract'])
                 self.assertEqual([MEMBER_REVISION],params['expected_member_revision'])
@@ -264,7 +282,7 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
         }""")
         rows=ten_member_golden();rows[2]=equipped_member(3,'legendary')
         self.view=make_view(rows,checked_at=CHECKED_AT+30)
-        await page.clock.fast_forward(15000)
+        await page.clock.fast_forward(30000)
         await self.settle(page)
         detail=await self.assert_purple(page,4,[4,5,6,7])
         self.assertTrue(await detail.evaluate('el=>el.open'),'whole-view commit must preserve expansion')
@@ -279,11 +297,11 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_purple(page,5,[3,4,5,6,7])
         rows=ten_member_golden();rows[2]=equipped_member(3,'legendary')
         self.view=make_view(rows,checked_at=CHECKED_AT+30)
-        await page.clock.fast_forward(15000);await self.settle(page)
+        await page.clock.fast_forward(30000);await self.settle(page)
         await self.assert_purple(page,4,[4,5,6,7])
         accepted=self.view['equipment_view_revision']
         self.fail_dynamic=True
-        await page.clock.fast_forward(15000);await self.settle(page)
+        await page.clock.fast_forward(30000);await self.settle(page)
         await self.assert_purple(page,4,[4,5,6,7])
         self.assertEqual(accepted,await page.locator('#grid').get_attribute('data-equipment-revision'))
         self.fail_dynamic=False
@@ -305,7 +323,7 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.view=deepcopy(self.frozen)
         # Successful server comparison itself must detect old expected manifest;
         # no per-instance old cache is involved in this fixture.
-        await page.clock.fast_forward(15000);await self.settle(page)
+        await page.clock.fast_forward(30000);await self.settle(page)
         reads=[q for p,q in self.requests if q.get('action')==['read']]
         self.assertGreater(len(reads),old_reads,'new member manifest requires a complete bootstrap reload')
         self.assertEqual(self.view['equipment_view_revision'],await page.locator('#grid').get_attribute('data-equipment-revision'))
@@ -338,7 +356,7 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
                 def reads():
                     return sum(q.get('action')==['read'] for path,q in self.requests)
                 previous=reads()
-                await page.clock.fast_forward(15000);await self.settle(page)
+                await page.clock.fast_forward(30000);await self.settle(page)
                 self.assertGreater(reads(),previous,'manifest mismatch must attempt new complete bootstrap')
                 first=reads()
                 await page.clock.fast_forward(30000);await self.settle(page)
@@ -378,7 +396,7 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.view=deepcopy(self.frozen)
         self.bootstrap_manifest={'member_revision':'pending-roster','frozen_source':'local_win_v2'}
         self.fail_bootstrap=True
-        await page.clock.fast_forward(15000);await self.settle(page)
+        await page.clock.fast_forward(30000);await self.settle(page)
         await page.locator('#snapshot-select').select_option(str(TIMESTAMP-100))
         await page.wait_for_function("revision=>document.querySelector('#grid')?.dataset.equipmentRevision===revision",
                                      arg=historical['equipment_view_revision'])
@@ -407,7 +425,7 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
         await page.locator('.tab-export-btn[data-export-mode="all"]').click()
         self.assertEqual(0,await page.evaluate('window.__equipmentExports.length'))
         self.fail_dynamic=False
-        await page.clock.fast_forward(30000);await self.settle(page)
+        await page.clock.fast_forward(60000);await self.settle(page)
         await page.wait_for_function("revision=>document.querySelector('#grid')?.dataset.equipmentRevision===revision",
                                      arg=self.view['equipment_view_revision'])
         self.assertEqual('10',(await self.detail(page).locator('.bar-value').inner_text()).strip())
@@ -431,6 +449,7 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
         async with page.expect_download():
             await page.evaluate('window.__releaseEquipmentExport()')
         await self.settle(page)
+        await page.clock.fast_forward(30000);await self.settle(page)
         self.assertGreater(len(self.views()),count,'finally must reactivate the whole-view poller')
         self.assertEqual(self.view['equipment_view_revision'],await page.locator('#grid').get_attribute('data-equipment-revision'))
         self.assertEqual([],self.pageerrors)
@@ -476,7 +495,7 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
                     'binding_revision':member['binding_revision'],'confirmed_at':CHECKED_AT+100,
                     'reason':revoked_reason}
                 self.response_flags={'revocations':[instruction]}
-                await page.clock.fast_forward(15000);await self.settle(page)
+                await page.clock.fast_forward(30000);await self.settle(page)
                 detail=self.detail(page)
                 await detail.locator('summary').click()
                 await self.settle(page)
@@ -484,7 +503,7 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(1,await revoked.count())
                 self.assertEqual(0,await revoked.locator('img[alt=weapon]').count())
                 self.response_flags={'overlay_enabled':False,'view':None,'reason':reason,'retired':reason=='retired'}
-                await page.clock.fast_forward(15000);await self.settle(page)
+                await page.clock.fast_forward(30000);await self.settle(page)
                 self.assertEqual(0,await page.locator('.bar-value,.detail-item,.ranking-row-list').count(),
                     'legacy cannot restore old statistics or cards after an applicable confirmed revocation')
                 self.assertIsNone(await page.locator('#grid').get_attribute('data-equipment-revision'))
@@ -520,6 +539,77 @@ class EquipmentBrowserTests(unittest.IsolatedAsyncioTestCase):
                 await page.locator('.tab-export-btn[data-export-mode="all"]').click()
                 self.assertEqual(0,await page.evaluate('window.__equipmentExports.length'))
                 self.assertFalse(any(path.endswith('/current-displays') for path,q in self.requests))
+                self.assertEqual([],self.pageerrors)
+                await page.close()
+
+    async def test_perf_conditional_poll_keeps_dom_and_export_statistics_after_lean_bootstrap(self):
+        for entry in ('jjc-ranking-stats.html','index.html'):
+            with self.subTest(entry=entry):
+                page=await self.new_page(entry)
+                reads=[q for p,q in self.requests if q.get('action')==['read']]
+                self.assertEqual(['true'],reads[-1]['omit_statistics'])
+                before=len(self.views())
+                await page.evaluate("window.__firstCard=document.querySelector('#grid .range-card')")
+                await page.clock.fast_forward(1000);await self.settle(page)
+                self.assertEqual(before,len(self.views()),'bootstrap must defer first poll')
+                await page.clock.fast_forward(30000);await self.settle(page)
+                self.assertGreater(len(self.views()),before)
+                self.assertEqual([self.view['equipment_view_revision']],self.views()[-1][1]['expected_view_revision'])
+                self.assertTrue(await page.evaluate("window.__firstCard===document.querySelector('#grid .range-card')"),
+                                'unchanged response must preserve existing DOM')
+                await page.locator('[data-tab="purple"]').click()
+                await self.assert_purple(page,5,[3,4,5,6,7])
+                self.assertEqual([],self.pageerrors)
+                await page.close()
+
+    async def test_perf_network_and_server_errors_recover_with_unchanged_without_repainting(self):
+        page=await self.new_page()
+        self.fail_dynamic=True
+        await page.clock.fast_forward(30000);await self.settle(page)
+        self.assertIn('装备资料检查失败',await page.locator('#status').inner_text())
+        self.fail_dynamic=False;self.fail_network=True
+        await page.clock.fast_forward(60000);await self.settle(page)
+        self.assertIn('下载中断或网络异常',await page.locator('#status').inner_text())
+        await page.evaluate("window.__retainedCard=document.querySelector('#grid .range-card')")
+        self.fail_network=False
+        await page.clock.fast_forward(60000);await self.settle(page)
+        self.assertIn('检查已恢复',await page.locator('#status').inner_text())
+        self.assertTrue(await page.evaluate("window.__retainedCard===document.querySelector('#grid .range-card')"))
+        self.assertEqual([],self.pageerrors)
+
+
+    async def test_perf_old_backend_rejects_conditional_once_then_loaded_page_recovers(self):
+        for entry in ('jjc-ranking-stats.html','index.html'):
+            with self.subTest(entry=entry):
+                self.requests.clear();self.reject_conditional=True
+                page=await self.new_page(entry)
+                await page.clock.fast_forward(30000);await self.settle(page)
+                polls=self.views()
+                self.assertEqual(2,len(polls),'one explicit capability rejection permits exactly one retry')
+                self.assertIn('expected_view_revision',polls[0][1])
+                self.assertNotIn('expected_view_revision',polls[1][1])
+                self.assertNotIn('检查失败',await page.locator('#status').inner_text())
+                await page.clock.fast_forward(30000);await self.settle(page)
+                self.assertEqual(3,len(self.views()))
+                self.assertNotIn('expected_view_revision',self.views()[-1][1],
+                                 'later polls on this loaded page must retain negotiated compatibility')
+                self.assertEqual('10',(await self.detail(page).locator('.bar-value').inner_text()).strip())
+                self.assertEqual([],self.pageerrors)
+                await page.close()
+
+    async def test_perf_unrelated_backend_errors_do_not_disable_conditional_or_retry_immediately(self):
+        for status,message in ((400,'read_failed'),(503,'invalid_params'),(503,'read_failed')):
+            with self.subTest(status=status,message=message):
+                self.requests.clear();self.fail_dynamic=True
+                self.dynamic_error_status=status;self.dynamic_error_message=message
+                page=await self.new_page()
+                await page.clock.fast_forward(30000);await self.settle(page)
+                self.assertEqual(1,len(self.views()),'unrelated error cannot trigger capability retry')
+                self.assertIn('expected_view_revision',self.views()[0][1])
+                self.fail_dynamic=False
+                await page.clock.fast_forward(60000);await self.settle(page)
+                self.assertEqual(2,len(self.views()))
+                self.assertIn('expected_view_revision',self.views()[-1][1])
                 self.assertEqual([],self.pageerrors)
                 await page.close()
 

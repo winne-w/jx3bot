@@ -446,3 +446,9 @@ curl -X POST "https://qike.rickchen.cn/jx3bot/api/jjc/ranking-stats/synced-role-
 读服务使用专用 Mongo 连接和 singleflight，在原 1.5 秒 Mongo、2 秒 socket、8 秒构建、10 秒请求预算内完成整榜；超时或证据不一致时明确失败，不截断成员或丢弃异常证据。`JJC_EQUIPMENT_MONGO_HOST` 默认为空，仅在有明确部署需要时覆盖装备读连接的主机，凭据仍取部署配置。
 
 开启前必须完成主表派生字段回填、索引校验与全榜只读预检。字段、索引及回滚限制见 `docs/design-docs/database-design.md` 和 `docs/references/runbook.md`。方案与验证记录见 `openspec/changes/jjc-ranking-local-latest-match/`；独立提交包验证见其中 `submission.md`。
+
+### 排名读取性能回归
+
+在同一有效V2快照上比较原`equipment_contract=2`读取与增加`omit_statistics=true`的读取：后者无kungfu_statistics但equipment_view/manifest相同；旧客户端及legacy保持完整。gzip经代理返回Content-Encoding。轮询先拿当前revision，再携带expected_view_revision，核验业务成功、unchanged=true、view=null和小响应；换revision必须返回完整公开视图。验证最新快照/赛季变化触发退役或重载，绑定失效及撤销仍掩码，503不会变成unchanged。页面隐藏/导出暂停，恢复继续，未变不重建DOM；导出统计与页面相同。
+
+本地测试使用原生WSL Python3.9，真实Mongo仅显式本地隔离27029随机库。主仓库与生产有独立修改时先保存目标文件哈希并生成补丁清单，不全量覆盖。发布前逐目标备份，回滚先旧前端后旧后端，再重启并等待完整启动；核对HTTP业务响应、QQ连接及4个worker，不以容器running当作完整就绪。

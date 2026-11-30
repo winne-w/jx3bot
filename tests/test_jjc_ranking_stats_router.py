@@ -145,6 +145,7 @@ def _install_router_import_stubs() -> None:
 
     repo_mod = types.ModuleType("src.storage.mongo_repos.jjc_ranking_stats_repo")
     repo_mod.JjcRankingStatsRepo = object
+    repo_mod.EquipmentSnapshotError = type("EquipmentSnapshotError", (RuntimeError,), {})
     sys.modules["src.storage.mongo_repos.jjc_ranking_stats_repo"] = repo_mod
 
 
@@ -335,7 +336,9 @@ class TestRankingStatsMongoHitRoutes(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(response["status_code"], 0)
-        self.assertIs(response["data"], mongo_detail)
+        # Details expose a separate public projection, preserving its values.
+        self.assertEqual(response["data"], mongo_detail)
+        self.assertIsNot(response["data"], mongo_detail)
         self.assertEqual(repo.detail_calls, [{
             "timestamp": 123,
             "range_key": "top_200",
