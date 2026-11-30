@@ -263,6 +263,66 @@ class HistoryReadTests(unittest.IsolatedAsyncioTestCase):
                 await task
         self.assertTrue(all(c.closed for c in db.jjc_match_detail.cursors))
 
+    async def test_explicit_replay_type_contradicts_3v3_detail(self):
+        for field, value in (("pvp_type", 2), ("match_type", 5), ("pvp_type", True)):
+            with self.subTest(field=field, value=value):
+                row = document()
+                row["data"]["replay"]["data"][field] = value
+                result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+                self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_duplicate_non_target_replay_global_id_is_rejected(self):
+        row = document()
+        players = row["data"]["replay"]["data"]["players"]
+        players[2]["global_role_id"] = players[1]["global_role_id"]
+        result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_replay_team_aliases_cannot_disagree(self):
+        row = document()
+        players = row["data"]["replay"]["data"]["players"]
+        for index, player in enumerate(players):
+            player["team"] = 1 if index < 3 else 2
+            player["team_id"] = player["team"]
+        players[0]["teamId"] = 2
+        result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_three_by_three_replay_partition_must_match_detail(self):
+        row = document()
+        players = row["data"]["replay"]["data"]["players"]
+        for player, label in zip(players, ("blue", "blue", "red", "blue", "red", "red")):
+            player["team"] = label
+        result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_replay_partial_team_labels_are_not_complete_partition(self):
+        row = document()
+        row["data"]["replay"]["data"]["players"][0]["team_id"] = 1
+        result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_valid_replay_team_numbering_may_be_reversed(self):
+        row = document()
+        players = row["data"]["replay"]["data"]["players"]
+        for index, player in enumerate(players):
+            player["team"] = 2 if index < 3 else 1
+            player["team_id"] = str(player["team"])
+        result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(result["samples"]), 1)
+
+    async def test_absent_optional_replay_type_and_team_fields_remain_valid(self):
+        row = document()
+        replay = row["data"]["replay"]["data"]
+        for key in ("pvp_type", "match_type"):
+            replay.pop(key, None)
+        for player in replay["players"]:
+            for key in ("team", "team_id", "teamId"):
+                player.pop(key, None)
+        result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

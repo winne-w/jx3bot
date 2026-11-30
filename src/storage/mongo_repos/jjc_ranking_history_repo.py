@@ -154,6 +154,46 @@ def connect_replay_player(detail: Dict[str, Any], replay_player: Dict[str, Any],
     return team, player
 
 
+def validate_replay_consistency(detail, replay):
+    """Reject explicit raw type, identity or team contradictions within one match.
+
+    Missing optional replay fields do not fabricate new requirements. Team labels
+    are compared as partitions, without assuming the vendor's numbering scheme.
+    """
+    declared = [replay[key] for key in ("pvp_type", "match_type")
+                if replay.get(key) not in (None, "")]
+    if any(numeric_id(value) != "3" for value in declared):
+        raise HistoryEvidenceError("evidence_conflict")
+    players = replay.get("players")
+    if not isinstance(players, list) or len(players) != 6 or any(not isinstance(p, dict) for p in players):
+        raise HistoryEvidenceError("evidence_conflict")
+    gids = [player_global_id(p, replay=True) for p in players]
+    known = [gid for gid in gids if gid is not None]
+    if len(set(known)) != len(known):
+        raise HistoryEvidenceError("evidence_conflict")
+    labels = []
+    for player in players:
+        values = {str(player[key]) for key in ("team", "team_id", "teamId")
+                  if player.get(key) not in (None, "")}
+        if len(values) > 1:
+            raise HistoryEvidenceError("evidence_conflict")
+        labels.append(next(iter(values), None))
+    if any(label is not None for label in labels):
+        if any(label is None for label in labels) or len(set(labels)) != 2:
+            raise HistoryEvidenceError("evidence_conflict")
+        if sorted(labels.count(label) for label in set(labels)) != [3, 3]:
+            raise HistoryEvidenceError("evidence_conflict")
+        sides = {}
+        for player, gid, label in zip(players, gids, labels):
+            if gid is None:
+                raise HistoryEvidenceError("evidence_conflict")
+            team, _ = connect_replay_player(detail, player, gid)
+            side = "team1" if team is detail["team1"] else "team2"
+            sides.setdefault(label, set()).add(side)
+        if any(len(value) != 1 for value in sides.values()) or len(set.union(*sides.values())) != 2:
+            raise HistoryEvidenceError("evidence_conflict")
+
+
 def winning_sample(document: Dict[str, Any], global_id: str, scope: Dict[str, Any],
                    start: float, end: float) -> Optional[Dict[str, Any]]:
     detail, replay = match_parts(document)
@@ -167,6 +207,7 @@ def winning_sample(document: Dict[str, Any], global_id: str, scope: Dict[str, An
     if document.get("season_id") not in (None, "", scope["season_id"]):
         raise HistoryEvidenceError("evidence_conflict")
     rows = detail_rosters(detail)
+    validate_replay_consistency(detail, replay)
     if any(type(team.get("won")) is not bool for _, team, _ in rows):
         raise HistoryEvidenceError("evidence_conflict")
     if detail["team1"]["won"] and detail["team2"]["won"]:

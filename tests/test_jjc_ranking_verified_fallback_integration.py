@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from bson import ObjectId
 
-from src.infra.tuilan_kungfu_client import KungfuQueryError
+from src.infra.tuilan_kungfu_client import KungfuQueryError, TuilanKungfuClient
 from src.services.jx3.jjc_kungfu_policy import KungfuPolicy, make_scope
 from src.services.jx3.jjc_kungfu_refresh import JjcKungfuRefreshService
 from src.services.jx3.jjc_ranking import JjcRankingService
@@ -87,6 +87,93 @@ class RankingVerifiedFallbackIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.links.resolve.return_value = {"status": "unknown", "reason": "identity_unresolved"}
         self.assertFalse((await self.lookup())["found"])
         self.local.resolve.assert_not_awaited()
+
+    def install_display_client(self, history, *, canonical):
+        client = TuilanKungfuClient(clock=lambda: NOW, display_enabled=True,
+                                   request_delay=(0, 0), http_client=MagicMock())
+        client._request = AsyncMock(side_effect=[{"code": 0, "data": {"role_info": {
+            "role_id": "123", "zone": "zone-a", "server": "server-a", "name": "role-a",
+            "global_role_id": "SK01-test"}}}, history])
+        if canonical:
+            task = {"_id": self.identity["_id"], "generation": 2, "scope": SCOPE,
+                    "status": "running", "lease_token": "display-attempt", "lease_expires_at": NOW + 90,
+                    "consecutive_failures": 0}
+            queue = SimpleNamespace(register=AsyncMock(), claim_identity=AsyncMock(return_value=task),
+                                    get_by_id=AsyncMock(return_value=task), complete=AsyncMock(return_value=True))
+            direct = JjcKungfuRefreshService(self.identities, queue, client, self.policy,
+                                           {"bingxin": "冰心诀"}, clock=lambda: NOW)
+            self.service = replace(self.service, kungfu_query_service=direct)
+        else:
+            self.identities.resolve_ranking_identities_batch.side_effect = None
+            self.identities.resolve_ranking_identities_batch.return_value = [None]
+            self.direct.client = client
+            direct = self.direct
+        return client, direct
+
+    async def test_display_history_403_and_429_disable_remote_bridge_on_both_entry_paths(self):
+        for canonical in (True, False):
+            for failure in ({"code": 403, "message": "token expired"}, {"code": 429}):
+                with self.subTest(canonical=canonical, failure=failure):
+                    self.setUp()
+                    client, direct = self.install_display_client(failure, canonical=canonical)
+                    with patch("src.infra.tuilan_kungfu_client.maybe_notify_tuilan_auth_error"):
+                        actual, _ = await self.statistics(self.ranking())
+                    self.assertNotIn("error", actual)
+                    self.assertEqual(actual["kungfu_statistics"]["top_50"]["kungfu_cache"]["local_history"], 1)
+                    self.assertFalse(self.links.resolve.call_args.kwargs["allow_remote"])
+                    self.assertGreaterEqual(direct.cooldown_until, NOW + 300)
+                    self.assertEqual(client._request.await_count, 2)
+
+    async def test_display_history_scope_change_blocks_local_fallback_on_both_entry_paths(self):
+        for canonical in (True, False):
+            with self.subTest(canonical=canonical):
+                self.setUp()
+                client, _ = self.install_display_client(
+                    {"code": 0, "season_id": "wrong-season", "data": []}, canonical=canonical)
+                actual, _ = await self.statistics(self.ranking())
+                self.assertNotIn("error", actual)
+                self.assertEqual(actual["kungfu_statistics"]["top_50"]["total_valid_count"], 0)
+                self.links.resolve.assert_not_awaited()
+                self.local.resolve.assert_not_awaited()
+                self.assertEqual(client._request.await_count, 2)
+
+    async def test_pure_realtime_outcome_retains_display_history_auth_and_rate_flags(self):
+        for failure, auth, limited in (({"code": 403, "message": "token expired"}, True, False),
+                                        ({"code": 429}, False, True)):
+            with self.subTest(failure=failure):
+                self.setUp()
+                client, _ = self.install_display_client(failure, canonical=False)
+                with patch("src.services.jx3.jjc_ranking.time.time", return_value=NOW), \
+                     patch("src.infra.tuilan_kungfu_client.maybe_notify_tuilan_auth_error"):
+                    outcome = await self.service._query_ranking_live_without_publication(self.member, self.policy)
+                self.assertEqual(outcome["status"], "no_kungfu")
+                self.assertEqual((outcome["auth"], outcome["rate_limited"]), (auth, limited))
+                self.assertEqual(client._request.await_count, 2)
+
+    async def test_no_kungfu_without_flags_still_obeys_shared_upstream_cooldown(self):
+        self.direct.query_now_outcome.return_value = {"status": "no_kungfu", "reason": "unknown_kungfu"}
+        self.direct.cooldown_until = NOW + 300
+        with patch("src.services.jx3.jjc_ranking.time.time", return_value=NOW):
+            result = await self.lookup()
+        self.assertTrue(result["found"])
+        self.assertFalse(self.links.resolve.call_args.kwargs["allow_remote"])
+
+    async def test_raw_ranking_global_id_conflict_cannot_be_replaced_by_verified_fallback(self):
+        for candidate in (None, "conflicting-profile"):
+            with self.subTest(candidate=candidate):
+                self.setUp()
+                self.identities.resolve_ranking_identities_batch.side_effect = None
+                self.identities.resolve_ranking_identities_batch.return_value = [
+                    None if candidate is None else copy.deepcopy(self.identity)]
+                self.direct.client = SimpleNamespace(query=AsyncMock(side_effect=KungfuQueryError("request_timeout")))
+                ranking = self.ranking()
+                ranking["data"][0]["personInfo"]["globalId"] = "999"
+                actual, _ = await self.statistics(ranking)
+                self.assertNotIn("error", actual)
+                self.assertEqual(actual["kungfu_statistics"]["top_50"]["total_valid_count"], 0)
+                self.assertEqual(self.links.resolve.call_args.args[0]["global_id"], "999")
+                self.local.resolve.assert_not_awaited()
+                self.direct.query_now_outcome.assert_not_awaited()
 
     async def test_fallback_does_not_require_remote_identity_switch(self):
         self.assertTrue((await self.lookup(identity_enabled=False))["found"])

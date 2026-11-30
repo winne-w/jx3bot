@@ -478,6 +478,9 @@ class JjcKungfuRefreshService:
             raw_display = evidence["display_evidence"]
             if isinstance(raw_display, dict):
                 self._apply_cooldown(raw_display)
+                if raw_display.get("error_code") in ("scope_mismatch", "scope_changed"):
+                    await self._failure(task, "scope_mismatch", outcome_status="scope_changed")
+                    return None
         if isinstance(evidence, dict):
             task["_request_context"] = self._query_context(locator, task["scope"], evidence)
         try:
@@ -489,6 +492,10 @@ class JjcKungfuRefreshService:
             return None
         if name not in self._canonical_ids:
             await self._failure(task, "unknown_kungfu", outcome_status="no_kungfu")
+            control = evidence.get("display_evidence") or {}
+            if isinstance(control, dict):
+                task["_direct_outcome"].update(auth=bool(control.get("auth")),
+                    rate_limited=control.get("error_code") == "rate_limited")
             return None
         verified_at = self.clock()
         if not valid_timestamp(requested_at) or requested_at > verified_at:

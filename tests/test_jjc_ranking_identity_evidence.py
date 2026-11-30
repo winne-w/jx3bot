@@ -159,6 +159,72 @@ class IdentityEvidenceTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*service._owners)
         self.assertEqual(mocked.call_count, 1)
 
+    async def test_local_identity_rejects_explicit_replay_type_conflict(self):
+        for field, value in (("pvp_type", 2), ("match_type", 5), ("pvp_type", True)):
+            with self.subTest(field=field, value=value):
+                row = document()
+                row["data"]["replay"]["data"][field] = value
+                result = await RankingIdentityEvidenceService(Repo([row])).resolve(MEMBER, None, SCOPE, ANCHOR)
+                self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_local_identity_rejects_unrelated_duplicate_numeric_player(self):
+        row = document()
+        players = row["data"]["replay"]["data"]["players"]
+        players[2]["global_role_id"] = players[1]["global_role_id"]
+        result = await RankingIdentityEvidenceService(Repo([row])).resolve(MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_local_identity_rejects_team_alias_conflict(self):
+        row = document()
+        players = row["data"]["replay"]["data"]["players"]
+        for index, player in enumerate(players):
+            player["team_id"] = "first" if index < 3 else "second"
+        players[0]["team"] = "second"
+        result = await RankingIdentityEvidenceService(Repo([row])).resolve(MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_local_identity_rejects_valid_size_wrong_team_partition(self):
+        row = document()
+        for player, label in zip(row["data"]["replay"]["data"]["players"], (0, 0, 1, 0, 1, 1)):
+            player["teamId"] = label
+        result = await RankingIdentityEvidenceService(Repo([row])).resolve(MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_local_identity_accepts_reversed_explicit_team_labels(self):
+        row = document()
+        for index, player in enumerate(row["data"]["replay"]["data"]["players"]):
+            player["team"] = "second" if index < 3 else "first"
+            player["teamId"] = player["team"]
+        result = await RankingIdentityEvidenceService(Repo([row])).resolve(MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+
+    async def test_local_identity_accepts_missing_optional_replay_structure_fields(self):
+        row = document()
+        replay = row["data"]["replay"]["data"]
+        for key in ("pvp_type", "match_type"):
+            replay.pop(key, None)
+        for player in replay["players"]:
+            for key in ("team", "team_id", "teamId"):
+                player.pop(key, None)
+        result = await RankingIdentityEvidenceService(Repo([row])).resolve(MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+
+    async def test_remote_bridge_rejects_team_alias_conflict_before_more_replays(self):
+        first = replay_response([GID] + [str(200 + i) for i in range(1, 6)])
+        first["data"]["players"][0]["team_id"] = 2
+        request = AsyncMock(side_effect=[
+            {"code": 0, "data": {"role_info": {
+                "role_id": "101", "zone": "电信区", "server": "旧服", "name": "旧名",
+                "global_role_id": "SK01-FIXTURE-IDENTITY"}}},
+            {"code": 0, "data": [{"match_id": i, "start_time": 19000 + i,
+                                   "pvp_type": 3} for i in (1, 2, 3)]},
+            first,
+        ])
+        result = await RankingIdentityEvidenceService(Repo([]), request=request).resolve(
+            MEMBER, None, SCOPE, ANCHOR, allow_remote=True)
+        self.assertEqual(result["reason"], "evidence_conflict")
+        self.assertEqual(request.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

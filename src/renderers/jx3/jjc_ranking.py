@@ -73,6 +73,7 @@ def _coverage_label(rank_data: dict[str, Any]) -> str:
 
     label = f"心法覆盖 {percent(classification)}" if cache or classification is not None else "心法覆盖率未记录"
     if cache:
+        label += f" · 未知 {cache.get('unknown', 0)}"
         label += f" · 缓存覆盖 {percent(cache.get('coverage'))}"
         if cache.get("local_history", 0):
             label += f" · 本地历史推断 {cache['local_history']}"
@@ -90,7 +91,6 @@ def _coverage_label(rank_data: dict[str, Any]) -> str:
                     label += f" · 最近样本 {time_text}"
                 except (ValueError, OverflowError, OSError):
                     pass
-        label += f" · 未知 {cache.get('unknown', 0)}"
     if rank_data.get("equipment_source") == "local_win_v2":
         metrics = rank_data.get("equipment_metrics") or {}
         coverage = metrics.get("equipment_coverage")

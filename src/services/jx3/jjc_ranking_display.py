@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from bson import ObjectId
 
 from src.domain.kungfu_catalog import KUNGFU_BY_ID
+from src.utils.jjc_ranking_public import public_history_evidence
 from src.services.jx3.jjc_kungfu_policy import KungfuPolicy, positive_integer, valid_timestamp
 from src.utils.jjc_display_identity import (
     duplicate_player as _duplicate_player, indicator_identity,
@@ -185,7 +186,10 @@ def public_display_member(member: Dict[str, Any]) -> Dict[str, Any]:
     # Keep the established public role fields; only the new internal binding is
     # private. Packet/attempt use explicit public schemas at every nesting level.
     result = {key: deepcopy(value) for key, value in member.items()
-              if key not in ("display_identity_id", "display_locator", "display_scope")}
+              if key not in ("display_identity_id", "display_locator", "display_scope",
+                             "ranking_identity_evidence", "kungfu_history_evidence")}
+    if member.get("kungfu_freshness") == "local_history" and "kungfu_history_evidence" in member:
+        result["kungfu_history_evidence"] = public_history_evidence(member["kungfu_history_evidence"])
     for key, project in (("display_packet", public_display_packet), ("display_attempt", public_display_attempt)):
         if key in member:
             result[key] = project(member[key])

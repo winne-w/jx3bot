@@ -3018,9 +3018,9 @@
             const percent = value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
                 ? `${(value * 100).toFixed(1)}%` : "未记录";
             let text = `心法覆盖 ${percent(classification)}`;
+            text += ` · 未知 ${Number(cache.unknown || 0)}`;
             if (stats.kungfu_cache) text += ` · 缓存覆盖 ${percent(cache.coverage)}`;
             if (Number(cache.local_history) > 0) text += ` · 本地推断 ${Number(cache.local_history)}`;
-            text += ` · 未知 ${Number(cache.unknown || 0)}`;
             if (stats.equipment_source === "local_win_v2") {
                 const metrics = stats.source_equipment_metrics || stats.equipment_metrics || {};
                 const coverage = metrics.equipment_coverage == null ? "--" : `${(metrics.equipment_coverage*100).toFixed(1)}%`;

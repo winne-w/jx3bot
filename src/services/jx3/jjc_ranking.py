@@ -149,6 +149,7 @@ class JjcRankingService:
 
     async def resolve_ranking_kungfus(
         self, ranking_data: Dict[str, Any], *, policy: Optional[KungfuPolicy] = None,
+        preserve_ranking_ids: bool = False,
     ) -> Dict[str, Any]:
         """Read cached values; register usable results for future refresh only."""
         policy = policy if policy is not None else self._ranking_kungfu_policy()
@@ -162,12 +163,19 @@ class JjcRankingService:
         valid_names = set(self.kungfu_healer_list + self.kungfu_dps_list + self._tank_kungfu_list())
         canonical_ids = {item["name"]: item["id"] for item in get_jjc_kungfu_catalog()}
         members = []
-        for player, identity in zip(players, identities):
+        for index, (player, identity) in enumerate(zip(players, identities)):
             person = player.get("personInfo") or {}
             server = person.get("server", "未知")
             name = person.get("roleName", "未知")
             if name and str(name).endswith("·" + str(server)):
                 name = name.rsplit("·", 1)[0]
+            ranking_gid = person.get("globalId")
+            if preserve_ranking_ids and ranking_gid not in (None, "") and identity is not None:
+                from src.storage.mongo_repos.jjc_ranking_history_repo import numeric_id
+                if (numeric_id(ranking_gid) is None
+                        or numeric_id(ranking_gid) != numeric_id(identity.get("global_id"))):
+                    identity = None
+                    identities[index] = None
             result = copy.deepcopy(identity.get("jjc_kungfu")) if identity else None
             status = policy.evaluate(result, cutoff, valid_names=valid_names)
             if status["freshness"] != "unknown" and canonical_ids.get(result["name"]) != result["kungfu_id"]:
@@ -181,7 +189,8 @@ class JjcRankingService:
                 "role_id": (identity or {}).get("role_id") or person.get("gameRoleId"),
                 "zone": person.get("zone"),
                 "global_role_id": (identity or {}).get("global_role_id") or person.get("globalRoleId"),
-                "global_id": (identity or {}).get("global_id"),
+                "global_id": (ranking_gid if preserve_ranking_ids and ranking_gid not in (None, "")
+                              else (identity or {}).get("global_id")),
                 "kungfu_freshness": status["freshness"],
                 "kungfu_unknown_reason": status["reason"] if identity else "identity_unresolved",
                 "kungfu_verified_at": result.get("verified_at") if isinstance(result, dict) else None,
@@ -305,6 +314,14 @@ class JjcRankingService:
         locator = self._current_ranking_locator(member)
         try:
             evidence = await client.query(locator, dict(policy.scope))
+            control = evidence.get("display_evidence") or {}
+            control = control if isinstance(control, dict) else {}
+            auth, rate_limited = bool(control.get("auth")), control.get("error_code") == "rate_limited"
+            if auth or rate_limited:
+                self.kungfu_query_service.cooldown_until = max(
+                    getattr(self.kungfu_query_service, "cooldown_until", 0), time.time() + 300)
+            if control.get("error_code") in ("scope_mismatch", "scope_changed"):
+                return {"status": "scope_changed", "reason": "scope_mismatch"}
             data = evidence.get("indicator_data")
             info = data.get("role_info") if isinstance(data, dict) else None
             if not isinstance(info, dict) or any(
@@ -318,7 +335,8 @@ class JjcRankingService:
             context = {"indicator": {"params": {key: locator[key] for key in ("role_id", "zone", "server")},
                                      "response": {"code": 0, "data": data}}}
             if name not in canonical:
-                return {"status": "no_kungfu", "reason": "unknown_kungfu", "request_context": context}
+                return {"status": "no_kungfu", "reason": "unknown_kungfu", "request_context": context,
+                        "auth": auth, "rate_limited": rate_limited}
             return {"status": "success", "ephemeral": True, "request_context": context, "result": {
                 "name": name, "kungfu_id": canonical[name], "source": selected.get("kungfu_selected_source"),
                 "requested_at": evidence.get("requested_at"), "verified_at": evidence.get("verified_at"),
@@ -385,6 +403,10 @@ class JjcRankingService:
         """Separate real-time publication failures from read-only historical evidence."""
         result = dict(member, classification_metadata_version=1)
         try:
+            from src.storage.mongo_repos.jjc_ranking_history_repo import numeric_id
+            if member.get("global_id") not in (None, "") and numeric_id(member["global_id"]) is None:
+                return {**result, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
+                        "kungfu_unknown_reason": "global_id_conflict"}
             if self._identity_is_current_locator(member, identity):
                 outcome = await self.kungfu_query_service.query_now_outcome(identity)
             else:
@@ -408,7 +430,8 @@ class JjcRankingService:
             context = dict(outcome.get("request_context") or {})
             context["identity_bridge_budget"] = round_context.setdefault("identity_bridge_budget", {"roles": 0, "calls": 0})
             allow_remote = bool(identity_enabled and outcome.get("status") == "no_kungfu"
-                                and not outcome.get("auth") and not outcome.get("rate_limited"))
+                                and not outcome.get("auth") and not outcome.get("rate_limited")
+                                and getattr(self.kungfu_query_service, "cooldown_until", 0) <= time.time())
             proof = await self.identity_evidence_service.resolve(
                 result, identity, dict(policy.scope), anchor,
                 allow_remote=allow_remote, request_context=context)
@@ -1482,7 +1505,8 @@ class JjcRankingService:
                     logger.warning("排行榜心法配置无效，关闭新路径: {}", exc)
                     use_local = refresh_enabled = new_mode = identity_enabled = fallback_enabled = False
                 if use_local or new_mode:
-                    resolved = await self.resolve_ranking_kungfus(ranking_data, policy=policy)
+                    resolved = await self.resolve_ranking_kungfus(
+                        ranking_data, policy=policy, preserve_ranking_ids=new_mode)
                 elif refresh_enabled:
                     try:
                         resolved = await self.resolve_ranking_kungfus(ranking_data, policy=policy)

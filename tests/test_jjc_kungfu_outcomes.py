@@ -2,9 +2,9 @@
 import asyncio
 import copy
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
-from src.infra.tuilan_kungfu_client import KungfuQueryError
+from src.infra.tuilan_kungfu_client import KungfuQueryError, TuilanKungfuClient
 from src.services.jx3.jjc_kungfu_policy import KungfuPolicy, make_scope
 from src.storage.mongo_repos.jjc_kungfu_refresh_repo import QueueIntegrityError
 from tests import test_jjc_kungfu_refresh as refresh_fixtures
@@ -46,6 +46,39 @@ class DirectOutcomeTests(unittest.IsolatedAsyncioTestCase):
         self.client.query.side_effect = KungfuQueryError("scope_mismatch")
         outcome = await self.service.query_now_outcome(self.identity)
         self.assertEqual((outcome["status"], outcome["reason"]), ("scope_changed", "scope_mismatch"))
+
+    def display_client(self, history):
+        client = TuilanKungfuClient(clock=lambda: self.now, display_enabled=True,
+                                   request_delay=(0, 0), http_client=Mock())
+        client._request = AsyncMock(side_effect=[{"code": 0, "data": {"role_info": {
+            "role_id": self.identity["game_role_id"], "zone": self.identity["zone"],
+            "server": self.identity["server"], "name": self.identity["name"],
+            "global_role_id": self.identity["global_role_id"]}}}, history])
+        self.service.client = client
+        return client
+
+    async def test_display_history_auth_or_rate_failure_remains_control_signal_without_kungfu(self):
+        for response, auth, limited in (({"code": 403, "message": "token expired"}, True, False),
+                                        ({"code": 429, "retry_after": 400}, False, True)):
+            with self.subTest(response=response):
+                self.service.cooldown_until = 0
+                client = self.display_client(response)
+                with patch("src.infra.tuilan_kungfu_client.maybe_notify_tuilan_auth_error"):
+                    result = await self.service.query_now_outcome(self.identity)
+                self.assertEqual(result["status"], "no_kungfu")
+                self.assertEqual((result["auth"], result["rate_limited"]), (auth, limited))
+                self.assertGreaterEqual(self.service.cooldown_until, self.now + 300)
+                self.assertEqual(client._request.await_count, 2)
+                self.assertEqual((await self.service.query_now_outcome(self.identity))["status"], "cooldown")
+                self.assertEqual(client._request.await_count, 2)
+                self.roles.publish_jjc_kungfu_if_newer.assert_not_awaited()
+
+    async def test_display_history_scope_mismatch_never_becomes_no_kungfu(self):
+        client = self.display_client({"code": 0, "season_id": "wrong-season", "data": []})
+        result = await self.service.query_now_outcome(self.identity)
+        self.assertEqual((result["status"], result["reason"]), ("scope_changed", "scope_mismatch"))
+        self.assertEqual(client._request.await_count, 2)
+        self.roles.publish_jjc_kungfu_if_newer.assert_not_awaited()
 
     async def test_outcome_identity_move_during_failed_request_cannot_use_old_locator(self):
         async def changed(*args):

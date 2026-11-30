@@ -9,6 +9,7 @@ from src.domain.role_name import strip_server_suffix
 from src.storage.mongo_repos.jjc_ranking_history_repo import (
     HistoryEvidenceError, connect_replay_player, detail_rosters, evidence_digest,
     history_window, match_parts, numeric_id, player_global_id, player_locator, timestamp,
+    validate_replay_consistency,
 )
 
 
@@ -83,6 +84,7 @@ class RankingIdentityEvidenceService:
         for document in documents:
             detail, replay = match_parts(document)
             detail_rosters(detail)
+            validate_replay_consistency(detail, replay)
             stamp = timestamp(detail.get("match_time"))
             mid = numeric_id(document.get("match_id"))
             if (stamp is None or not start <= stamp <= end or mid is None
@@ -263,7 +265,13 @@ class RankingIdentityEvidenceService:
                     declared = [replay[k] for k in ("pvp_type", "match_type") if replay.get(k) not in (None, "")]
                     if any(numeric_id(value) != "3" for value in declared):
                         raise HistoryEvidenceError("evidence_conflict")
-                    teams = [p.get("team", p.get("team_id", p.get("teamId"))) for p in players]
+                    teams = []
+                    for player in players:
+                        labels = {str(player[key]) for key in ("team", "team_id", "teamId")
+                                  if player.get(key) not in (None, "")}
+                        if len(labels) > 1:
+                            raise HistoryEvidenceError("evidence_conflict")
+                        teams.append(next(iter(labels), None))
                     if any(value is not None for value in teams):
                         if any(value is None for value in teams) or len(set(map(str, teams))) != 2:
                             raise HistoryEvidenceError("evidence_conflict")

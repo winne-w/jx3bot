@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from src.domain.kungfu_catalog import KUNGFU_BY_ID
 from src.services.jx3.weapon_quality import is_jjc_legendary_weapon
 from src.utils.jjc_equipment_schema import content_revision, equipment_view_revision
+from src.utils.jjc_ranking_public import public_history_evidence as _public_history_evidence
 
 SOURCE = "local_win_v2"
 RANGES = {"top_50": 50, "top_100": 100, "top_200": 200, "top_1000": 1000}
@@ -253,30 +254,6 @@ def _scalars(item, fields):
             and (not isinstance(item[k], float) or math.isfinite(item[k]))}
 
 
-def _public_history_evidence(value):
-    """Keep only finite, bounded display evidence; identity proofs stay private."""
-    if not isinstance(value, dict):
-        return None
-    result = {}
-    for key in ("algorithm", "algorithm_version"):
-        item = value.get(key)
-        if ((isinstance(item, str) and 0 < len(item) <= 64)
-                or (isinstance(item, int) and not isinstance(item, bool) and 0 < item <= 1000)):
-            result[key] = item
-    for key in ("window_start", "window_end", "observed_at"):
-        stamp = finite_time(value.get(key))
-        if stamp is not None:
-            result[key] = stamp
-    for key in ("sample_count", "winning_count"):
-        count = value.get(key)
-        if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 10:
-            result[key] = int(count)
-    match_ids = value.get("match_ids")
-    if isinstance(match_ids, list) and len(match_ids) <= 10:
-        parsed = [positive_int(item) for item in match_ids]
-        if all(item is not None for item in parsed) and len(set(parsed)) == len(parsed):
-            result["match_ids"] = [str(item) for item in parsed]
-    return result
 
 
 def public_equipment_view(view):
