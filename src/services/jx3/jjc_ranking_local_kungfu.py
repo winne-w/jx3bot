@@ -118,13 +118,15 @@ class JjcRankingLocalKungfuService:
             spec = KUNGFU_BY_ID.get(kungfu_id)
             if (match_id is None or match_id in seen or not _timestamp(match_time)
                     or not window_start <= match_time <= anchor or spec is None
+                    or type(sample.get("roster_complete")) is not bool
                     or not isinstance(spelling, str) or spelling.strip() not in (spec.name, spec.pinyin)
                     or ("won" in sample and sample["won"] is not True)
                     or ("global_id" in sample and _positive_id(sample["global_id"]) != digital_id)
                     or ("season_id" in sample and sample["season_id"] != scope["season_id"])):
                 return self._unknown("evidence_conflict", fallback_reason)
             seen.add(match_id)
-            selected.append({"match_id": match_id, "match_time": match_time, "kungfu_id": kungfu_id})
+            selected.append({"match_id": match_id, "match_time": match_time, "kungfu_id": kungfu_id,
+                             "roster_complete": sample["roster_complete"]})
         if len(selected) < _MIN_VOTES:
             return self._unknown("insufficient_samples", fallback_reason)
         selected.sort(key=lambda item: (item["match_time"], item["match_id"]), reverse=True)
@@ -132,6 +134,7 @@ class JjcRankingLocalKungfuService:
         kungfu_id, votes = counts.most_common(1)[0]
         if votes < _MIN_VOTES or votes * 2 <= len(selected):
             return self._unknown("ambiguous_kungfu", fallback_reason)
+        partial_ids = [sample["match_id"] for sample in selected if not sample["roster_complete"]]
         result = deepcopy(member)
         result.update({"status": "ok", "found": True, "global_id": global_id,
                        "kungfu": KUNGFU_BY_ID[kungfu_id].name, "kungfu_id": kungfu_id,
@@ -142,11 +145,13 @@ class JjcRankingLocalKungfuService:
                        "kungfu_unknown_reason": None, "kungfu_fallback_reason": fallback_reason,
                        "ranking_identity_evidence": deepcopy(proof),
                        "kungfu_history_evidence": {
-                           "algorithm": "recent_wins_v1", "algorithm_version": 1,
+                           "algorithm": "recent_wins_v2", "algorithm_version": 2,
                            "scope": deepcopy(scope), "global_id": global_id,
                            "window_start": window_start, "window_end": anchor,
                            "match_ids": [sample["match_id"] for sample in selected],
                            "sample_count": len(selected), "winning_count": votes,
+                           "partial_roster_count": len(partial_ids),
+                           "partial_roster_match_ids": partial_ids,
                            "observed_at": selected[0]["match_time"], "evaluated_at": evaluated_at,
                            "observed_from": observed_from, "observed_to": observed_to,
                            "fingerprint": observation["fingerprint"],

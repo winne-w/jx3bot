@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from bson import BSON
 from src.utils.jjc_equipment_work import BoundedEquipmentWork
+from src.utils.jjc_ranking_public import partial_roster_metadata
 
 SOURCE = "local_win_v2"
 MAX_SNAPSHOT_BSON_BYTES = 8 * 1024 * 1024
@@ -155,7 +156,16 @@ def _validate_classification_metadata(row, scope, completed_at):
             or row.get("kungfu_acquisition") != "local" or row.get("kungfu_verified_at") is not None
             or row.get("kungfu_publish_version") is not None or not isinstance(evidence, dict)):
         raise ValueError("invalid_local_history_classification")
-    if evidence.get("algorithm") != "recent_wins_v1" or evidence.get("scope") != scope:
+    algorithm, version = evidence.get("algorithm"), evidence.get("algorithm_version")
+    # V1 readers historically allowed the version to be absent. Keep those
+    # saved documents readable, but reject an explicitly mismatched version.
+    if algorithm == "recent_wins_v1":
+        valid_version = ("algorithm_version" not in evidence or type(version) is int and version == 1)
+    elif algorithm == "recent_wins_v2":
+        valid_version = type(version) is int and version == 2
+    else:
+        valid_version = False
+    if not valid_version or evidence.get("scope") != scope:
         raise ValueError("invalid_local_history_scope")
     times = [evidence.get(key) for key in ("window_start", "window_end", "observed_at")]
     if (not all(_time(value) for value in times)
@@ -171,6 +181,8 @@ def _validate_classification_metadata(row, scope, completed_at):
     parsed = [_history_match_id(value) for value in match_ids]
     if any(value is None for value in parsed) or len(set(parsed)) != len(parsed):
         raise ValueError("invalid_local_history_samples")
+    if algorithm == "recent_wins_v2" and partial_roster_metadata(evidence) is None:
+        raise ValueError("invalid_local_history_partial_roster")
     for proof in (evidence, row.get("ranking_identity_evidence")):
         if isinstance(proof, dict) and proof.get("global_id") is not None:
             if str(proof["global_id"]) != str(row.get("global_id")):

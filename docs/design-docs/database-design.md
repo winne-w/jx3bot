@@ -1004,7 +1004,7 @@
 |---|---|---|
 | `classification_metadata_version` | int | 新分类元数据契约标记，当前为1；旧文档不补null或版本 |
 | `ranking_identity_evidence` | object | 本轮只读关联的原始榜单定位、数字global_id、可选canonical身份ID、作用域/anchor、证据引用及观测摘要；内部字段 |
-| `kungfu_history_evidence` | object | recent_wins_v1算法版本、scope、global_id、window_start/end、observed_at、evaluated_at、observed_from/to、样本数/胜出心法票数、至多10个match_ids及fingerprint |
+| `kungfu_history_evidence` | object | recent_wins_v1/1兼容读取，新个人有效口径recent_wins_v2/2；scope、global_id、window_start/end、observed_at、evaluated_at、observed_from/to、样本数/胜出心法票数、至多10个match_ids及fingerprint；v2增加partial_roster_count和partial_roster_match_ids |
 | `kungfu_fallback_reason` | string/null | 前置实时尝试的受限失败原因；推断失败另保留原kungfu_unknown_reason |
 | `kungfu_freshness` | string | 新增local_history分类；权威缓存原fresh/stale/unknown判断不变 |
 | `kungfu_source` / `kungfu_acquisition` | string | 本地成功分别为local_match_history / local |
@@ -1012,7 +1012,9 @@
 
 原始榜单game_role_id不变，只读证明成功可在本轮补充数字global_id；历史局部ID不能覆盖当前查询ID。已验证数字身份后，历史名字/服务器/role_id按该局自己的事实连接；历史别名不写入主画像或注册为当前查询入口。无有效当前display binding时心法仍可成功，但装备保持unknown。此阶段不写 `role_identities.jjc_kungfu`、`role_jjc_cache` 或刷新队列generation/token；前置实时尝试按既有协议进行的合法预留/发布另计。
 
-身份B把不完整原始记录与明确矛盾分开：已选候选内所有可见原定位数字G（含同场唯一连接到的详情G）均约束唯一性，部分记录不授权，其他完整一致见证才可授权；仅部分证据返回`evidence_incomplete`。原始replay的局部role_id整数0或字符串`"0"`为缺失哨兵；B中的详情/回放match_id为此哨兵时该局不得授权。不同正数、非法类型或显式ID/定位/区服/队伍矛盾仍阻断。独立候选查询仍使用原始replay.role_id索引与原窗口/预算/双读指纹，未新增无索引detail局部ID扫描或集合/字段/索引。最近10胜的完整3+3、6人回放与有效比赛ID要求保留；坏前缀不能跳过补第11胜。2026-11-30回源3场仍为5人，本轮未改主表或派生投影，详见change的`remaining12-evidence.md`。
+身份B把不完整原始记录与明确矛盾分开：已选候选内所有可见原定位数字G（含同场唯一连接到的详情G）均约束唯一性，部分记录不授权，其他完整一致见证才可授权；仅部分证据返回`evidence_incomplete`。原始replay的局部role_id整数0或字符串`"0"`为缺失哨兵；B中的详情/回放match_id为此哨兵时该局不得授权。不同正数、非法类型或显式ID/定位/区服/队伍矛盾仍阻断。独立候选查询仍使用原始replay.role_id索引与原窗口/预算/双读指纹，未新增无索引detail局部ID扫描或集合/字段/索引。
+
+后续用户批准jjc-partial-match-target-kungfu逐人取样：本人身份已验证、同场详情/回放唯一连接、比赛类型/ID/窗口/赛季及本人胜负/心法可信时，其他玩家缺行不阻断该人胜场。所有可见明确冲突仍拒绝；本人缺失或取样不可靠时仍未知，不能跳坏票补第11胜。主表继续保存真实已见玩家，不补人、不回填；完整阵容事实仍须原3+3。sample.roster_complete由人数读时推导；v2冻结证据的partial_roster_count严格整数0..sample_count，partial_roster_match_ids至多10个唯一有效ID且为match_ids子集、长度等于计数。旧v1不补此标记，公共白名单与冻结reader验证有界元数据。没有主表字段/索引/迁移，只有新生成心法证据的兼容扩展。2026-11-30的3场原始5人资料仍保留，旧榜不重算；上线状态见新change。
 
 新完整成员集每范围 `kungfu_cache` 增加local_history及classification_coverage，满足fresh+stale+local_history+unknown=total；原coverage仍为(fresh+stale)/total。范围级classification_coverage统计found且合法心法成员占比，包含本地推断。三类healer/dps/tank计数加unknown保持人数守恒。旧快照缺local_history按0兼容，缺freshness的旧已知成员不补造fresh/unknown；无法由同一成员集还原缓存覆盖率时为null。公共V2统计由该view纯聚合，不能借另一版本外层summary填回。
 

@@ -338,14 +338,14 @@ class HistoryReadTests(unittest.IsolatedAsyncioTestCase):
         result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
         self.assertEqual(result["status"], "ok")
 
-    async def test_partial_victory_in_recent_prefix_is_not_replaced_by_eleventh_win(self):
+    async def test_valid_target_in_partial_detail_counts_in_recent_prefix(self):
         partial = document(30, stamp=19900)
         partial["data"]["detail"]["team2"]["players_info"].pop()
         rows = [partial] + [document(i, stamp=19000 + i) for i in range(1, 15)]
         result = await JjcRankingHistoryRepo(db=Database(rows)).read_recent_wins(GID, SCOPE, ANCHOR)
-        self.assertEqual(result["status"], "unknown")
-        self.assertEqual(result["reason"], "evidence_incomplete")
-        self.assertNotIn("samples", result)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual([row["match_id"] for row in result["samples"]], [30] + list(range(14, 5, -1)))
+        self.assertIs(result["samples"][0]["roster_complete"], False)
 
     async def test_partial_detail_mutation_remains_in_identity_observation_fingerprint(self):
         partial = document(2, stamp=19500)
@@ -359,13 +359,14 @@ class HistoryReadTests(unittest.IsolatedAsyncioTestCase):
             {"role_id": "101"}, SCOPE, ANCHOR)
         self.assertEqual(result["reason"], "identity_evidence_changed")
 
-    async def test_partial_replay_victory_is_not_replaced_by_eleventh_win(self):
+    async def test_valid_target_in_partial_replay_counts_in_recent_prefix(self):
         partial = document(30, stamp=19900)
         partial["data"]["replay"]["data"]["players"].pop()
         rows = [partial] + [document(i, stamp=19000 + i) for i in range(1, 15)]
         result = await JjcRankingHistoryRepo(db=Database(rows)).read_recent_wins(GID, SCOPE, ANCHOR)
-        self.assertEqual(result["reason"], "evidence_incomplete")
-        self.assertNotIn("samples", result)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual([row["match_id"] for row in result["samples"]], [30] + list(range(14, 5, -1)))
+        self.assertIs(result["samples"][0]["roster_complete"], False)
 
     async def test_partial_replay_mutation_remains_in_identity_observation_fingerprint(self):
         partial = document(2, stamp=19500)

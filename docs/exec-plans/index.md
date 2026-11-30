@@ -8,6 +8,8 @@
 
 ## Active OpenSpec
 
+- `../../openspec/changes/jjc-partial-match-target-kungfu/tasks.md`: 用户批准部分对局逐人心法有效性口径，实施、测试、独立review与生产发布跟踪；原始记录与旧榜只读，PR28不合并。
+
 - `../../openspec/changes/jjc-ranking-payload-performance/tasks.md`: 已授权的排名bootstrap/条件轮询/有界缓存优化，测试review及补丁发布跟踪。
 
 - `../../openspec/changes/remove-kungfu-jx3api-fallback/tasks.md`: 移除推栏失败后的JX3API心法兜底；实现及验证记录见change。

@@ -196,6 +196,8 @@ JJC 大橙武以 `weapon_quality == 5`（接受字符串或整数）且武器名
 
 ### JJC 排名身份验证与本地心法兜底
 
+后续迭代`jjc-partial-match-target-kungfu`已获用户批准并实施：原始部分对局继续按实际玩家保存，不补造第六人；已独立验证身份的目标，其同场身份连接、比赛类型/ID/时间、本人胜负及心法可信时，其他玩家缺行不阻断个人心法取样。目标自身缺失/不可靠或明确冲突仍未知，不跳坏票补第11胜。新推断recent_wins_v2/2在冻结/公开证据记录部分阵容样本数量，reader兼容v1/1，两个排名入口同步提示“含N场阵容资料不齐”。身份B/C授权与完整阵容事实保持独立校验。此段为用户新口径，优先于下文ca3264a阶段的旧人数门槛；本轮发布状态以新change验收记录为准。
+
 `JJC_RANKING_VERIFIED_IDENTITY_ENABLED` 与 `JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED` 默认均为 `0`，支持环境变量和私有 `runtime_config.json`；每轮统计开始冻结开关，配置改动后重启。只影响默认当前榜的新统计，显式历史 `tag` 保留兼容算法，GET 读取和后台刷新不会重写旧结算榜。历史结算榜重算须另行授权。
 
 新增 `jjc_ranking_identity_evidence.py` 将原始榜单定位与数字 `global_id` 做本轮只读关联；`jjc_ranking_history_repo.py` 有界读取原始 `jjc_match_detail` 并比较两次完整相关观测；`jjc_ranking_local_kungfu.py` 按已验证数字身份在 `max(赛季起点, anchor-14天)` 至 anchor 内选最近10胜，以至少3票且严格过半判心法。已经验证同一数字身份后，旧名字、旧服和旧局部角色ID可用于该角色自己的历史局；仅拆与该局server相等的末尾`·server`，保留`@...`。历史别名不能授权当前查询、合并画像或复制权威缓存。
