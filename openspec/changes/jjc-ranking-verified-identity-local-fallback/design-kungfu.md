@@ -1,0 +1,69 @@
+# 方案二：心法缓存失效后的本地对局兜底
+
+## 问题与采用顺序
+
+修复前 `_query_missing_ranking_kungfu` 在安全身份query_now失败后直接返回旧未知成员；无安全身份的兼容分支还排除了 `cached_match_detail_win_history`。直接删除排除条件会重新引入旧路径按名字匹配、写兼容缓存及虚构fresh等风险，因此增加独立、只读、按数字global_id的统计兜底。
+
+采用顺序：合法fresh/stale缓存直接复用 → 依既有要求逐人直接等待上游查询 → 该角色实时尝试失败/空值后，以已验证的数字身份查询本地 → 没有合格证据保留未知。心法未知不撤销原本合法角色的同步资格。热榜仍零新增心法外呼；不因启用兜底跳过用户先前要求的实时尝试。
+
+只把普通外部失败交给本地兜底。identity_changed、reservation/publish版本完整性错误、冲突或scope改变须先重新验证，不能简单catch-all后继续使用旧identity。所有调用退出路径和两种cache开关组合均走统一fallback入口，避免仅修正一个early return。现有query_now的Optional返回不能提供这种区分，必须按总体方案新增结构化outcome并贯通_execute/_publish；不能wrapper看到None就猜测。
+
+新开关启用且use_local=False时，不能先调用带本地fallback/写缓存副作用的get_user_kungfu再进入新兜底。需从get_user_kungfu抽出纯实时查询窄入口；旧公开签名保留兼容wrapper，新统计只调用无旧历史推断、无save_kungfu_cache副作用的实时入口，成功缓存仍通过原有条件发布路径保存。显式tag历史路径首版完全排除新能力，两开关即使开启也不改变它。
+
+## 可读取的对局
+
+输入必须有verified_identity；现有合法强身份可以直接提供，不强制等待方案一的冲突恢复。仓储只按数字global_id读取，不按server/name、person_id、SK01或队列owner匹配。
+
+R3补充：数字身份已验证后，窗口内转服前、改名前的胜场均可按该身份参加推断，不再要求历史server/name/role_id与当前榜单一致。每局保留当时的match_locator及比赛时间；纯改名和转服本身不重置心法样本窗口、不删除旧局、不把该样本判为冲突。角色确有多心法则仍按既定投票规则处理，不能因改名自动视为换职业。
+
+每场须有完整原始detail/replay结构、明确3v3类型、有效数值match_time、所属赛季匹配，且在 `[max(season_start, anchor-14天), anchor]`；anchor固定为本轮ranking_cache_time（缺失才取本轮启动时一次性采样的时间），不能随处理1000人的进度漂移。detail_available属于参与者/inspect的派生投影字段，并非原始主表契约，不能把它作为主表独立证明或无依据的撤销标记；实施按原始6人队伍、回放身份、同场连接、胜负布尔值和规范心法严格校验。时间均Unix秒，赛季开赛日统一由共享season模块按北京时间解析。无时间、未来局、跨季局、保存时间/更新时间代替比赛时间均不接受。
+
+原始jjc_match_detail是唯一选场事实源；jjc_match_participants仅作提示，不能决定最近10局集合或作为“没有更新局”的证明。按目标数字global_id分别读取team1玩家、team2玩家及原始replay数字身份三个索引查询流（接受存量int/string规范表示，不包括SK01），按(match_time,match_id,doc_id)稳定倒序合并并按(global_id,match_id)去重。三流均采用同一时间窗口；不是只查首次得到的match_id。
+
+每个候选原始局必须验证：match_id、有效match_time、明确3v3与完整两队3人、目标数字身份唯一、其所属队伍won严格为True、规范kungfu/kungfu_id匹配。won=False仅排除该负场；won为字符串/数字/缺失不能bool转换，记evidence_conflict；detail与replay在角色身份/类型/时间/心法或胜负上出现明确矛盾也返回conflict，不静默删票。使用的心法以该目标原始detail玩家字段为准，回放仅补独立身份和已有可核验的字段，不发明不存在的字段要求。
+
+原始detail缺role_id/global_role_id不等于源冲突。先在同场原始replay按数字G定位唯一玩家，再与同场detail连接：若两边有显式role_id则必须一致；detail ID为空时，仅允许用该场回放与详情内完全一致且唯一的规范展示名+该场server定位目标，并核对同队/心法等已有可核验字段。这是同一match_id内部的连接，不是以当前角色名跨局匹配身份；例如旧局“布阵@绝代天骄·梦江南”必须与旧局自己的玩家连接，不能改用“轴心”。存在多个候选或明确矛盾即unknown，不把merge派生数字ID包装成两份独立原始证明。
+
+名称连接前还必须检查detail全部6行的显式身份：若另一行已持有目标replay的role_id或数字G，而名称命中的行却是不同位置，视为同场身份矛盾，不能因为目标名字唯一且ID为空就优先按名字连接。字段缺失只允许补证据，不允许绕过其他行已存在的强ID。
+
+接受别人同步取得的原始局，无需该角色自己拥有同步任务。原始局完全没有可用于数字身份检索的权威标识时不能声称已被排除，准确口径为“可由既有权威标识定位的本地已收录对局”，不承诺上游全量。投影漏局、旧胜负或旧心法均不会改变主表选场结果。
+
+## 建议的心法判定规则（待方案确认）
+
+保留胜场口径，但使用窗口内最近10场胜场；至少有3场有效胜场，候选心法票数至少3且严格大于已取有效胜场数一半，才采用。时间倒序，时间相同按match_id倒序。候选胜场的心法名称/ID须与规范目录一一对应，非法名称或矛盾ID视为证据异常；不能通过剔除异常票改变分母。
+
+若本轮最多10场样本中存在不同心法，按上述多数规则处理；平票或无绝对多数返回ambiguous_kungfu。算法按版本 `recent_wins_v1` 固定，不能同一轮部分角色按全赛季最多胜、部分角色按最近10场。只有负场、胜场不足、全窗口无局时分别返回no_wins/insufficient_samples/no_local_matches，不擅自改成全对局投票。
+
+这项规则变化旨在减少旧职业累计胜场影响。历史诊断中的25人使用了全赛季累计胜场，不等于新规则下已经逐人验收；实际可采用人数以符合本方案窗口和原始证据的回放为准。如用户确认保留原累计口径，则同步修订此规则及规格，不在开发时自行决定。
+
+## 本轮结果与缓存语义
+
+成功结果：`found=true`、规范kungfu/kungfu_id、`kungfu_source=local_match_history`、`kungfu_freshness=local_history`、`kungfu_acquisition=local`、`kungfu_verified_at=null`、`kungfu_publish_version=null`。将原缓存miss/expired或上游错误代码保留在kungfu_fallback_reason；unknown_reason清空只表示这次已分类，不表示实时查询成功。
+
+`kungfu_history_evidence`包括算法版本、scope、window_start/end、数字身份、样本match_id（最多10个）、有效样本数、获选票数、最新样本比赛时间observed_at、读取完成时间evaluated_at。两种时间必须分开；evaluated_at推进不能提高历史比赛的新鲜度。新字段加入冻结成员白名单，不丢失在QQ、保存summary、unknown详情或V2视图构造中。
+
+本地成功只作用于本轮成员及新快照；不写role_identities.jjc_kungfu、不调用save_kungfu_cache、不触碰jjc_kungfu_refresh_queue的generation/token、不把local_history交给KungfuPolicy.evaluate。前置实时尝试仍可能合法预留/发布generation，应与“本地阶段不写代次”区别记录。下一轮仍尝试原来的合法缓存/上游；复用本地对局时重新判定，不反复把旧数据写成新鲜值。
+
+范围统计分别计算缓存coverage与classification_coverage；fresh+stale+local_history+unknown=实际成员数，所有healer/dps/tank分布合计加unknown等于总人数。QQ与网页标明“本地历史推断”，可查看样本最近时间，不把本地推断计入fresh。旧缓存统计保持原字段意义；旧快照缺新项默认0，不重新分类旧快照。
+
+## 性能与一致性
+
+三流只读取身份/类型/比赛时间/心法/队伍胜负的紧凑投影，不读取装备大对象。主表已有三类global ID索引；是否需要额外team1、team2及replay数字身份+match_time+match_id+_id时间复合索引，以隔离环境和生产只读explain为上线门槛。新增索引仅在执行计划固定键及兼容定义后实施，必须同步database-design并评估磁盘、构建和回滚；不得在诊断/GET/业务请求里创建索引。缺索引或在预算内无法完成时保守unknown，不回退投影决定样本。
+
+每角色每次最多200个去重主表候选、紧凑投影512KiB，原设计允许单批最多50人、4MiB并流式释放。实施选择逐人串行调用并在resolve返回后释放原始候选，仅保留至多10场心法/3场身份引用与摘要，等价每批1人，不同时保留50人的原包；跨轮并发仍受repo最多2个本地读许可及每次有界读取限制。因此不另设无实际批次的50人计数器，未放宽角色或并发预算。三个流必须按同一稳定倒序键形成可合并游标，先取每流head，再每次处理全局最大head并推进对应流；重复同一源文档不重复计票。current-season排序字段若不是有效数值match_time、正整数match_id及可稳定比较的_id，返回source_order_invalid，不用Mongo混合BSON类型顺序冒充数值顺序。
+
+找到第10场合法胜局的排序键K后，只有每个流都已穷尽，或已取到严格小于K的下一条head（证明该流中可能影响前10胜的所有候选均已处理），才允许结束。该head也加入观测指纹；key相等的全部边界记录必须处理。任何流读超时、尚未推进到K、字节或200候选上限先到，均scan_incomplete，即使其他流已找到10胜。若整个窗口不足10胜，必须三个流全部穷尽才可用实际样本数判定。每个选定match_id的原始文档唯一性/内容冲突还须校验，不能用不同副本凑票。最多保存10份采样引用，候选读取数量并非只有10份。
+
+每命令maxTimeMS=1500，完整双读批次deadline6秒，最多2个本地读取并发；共享请求deadline取消后不启动新读。整体冷榜原本可长时间逐人等待上游，不额外设置跳过后续人物的总预算。超时降为local_history_timeout，不能解释为无局；取消直接传播。
+
+生产Mongo4.4.30 standalone采用与身份方案一致的双次完整相关主表观测：每次重新执行三流查询，完整处理影响前10胜的候选前缀与上述各流head边界；不足10胜则完整处理整个窗口。比较有序候选集合、原始文档ID/相关内容摘要、目标队伍与won、心法/ID、时间及边界游标，只有两次观测相同且身份前后关键字段一致才分类。不能只重读第一遍选定的10个match_id。保存observed_from/to和两读摘要；两次不等最多重读一次，仍不稳定则未知。能发现两次之间可见的新增/删除/修改，不能证明ABA从未发生或第二次读取后没有迟到局，不宣称Mongo原子快照、采集时全量或上游全量；区间外新增留到下轮重算，旧快照不追改。对外名称为“本地已收录近期胜场推断”。
+
+## 模块与测试落位
+
+service新增 `jjc_ranking_local_kungfu.py` 编排本地样本获取；纯投票放独立小函数并复用kungfu目录，repo在jjc_inspect_repo或专用主表读repo提供三流有界窄接口，jjc_match_participant_repo只提供可选提示。不能直接调用旧get_kungfu_from_cached_match_detail_win_history的名字兜底或写缓存分支。
+
+集成点为jjc_ranking.py的缺失处理、成员拷贝、覆盖率、unknown成员和保存逻辑；配套核对jjc_ranking_stats_repo、jjc_equipment_schema、jjc_ranking_equipment_view、jjc_ranking_equipment.py中_MEMBER_FIELDS/public_equipment_view/equipment_view_statistics、HTTP router的投影与revision，QQ renderer及两份HTML。公开V2统计必须由同一冻结成员纯聚合得到cache coverage/local_history/classification_coverage，不从外层summary拼回不同版本统计；omit_statistics下成员仍保留最小来源与时间字段。不改变装备认定规则，不复用被拒绝身份的武器/队友资料。
+
+本方案“结算榜心法”明确表示榜单采集时近期心法，不表示只按上周比赛推断。周一03:00的anchor可能包含周一00:00到03:00的本赛季比赛，这是本方案明确选择的口径；不伪称历史周归属。若用户需要“严格只统计上周比赛”，应另行确认结算边界及上游规则并调整window_end，不能用周标签猜测。
+
+旧本地兜底兼容路径第一版仍保留原行为，但新统计入口明确不调用其副作用；显式tag历史查询初版维持原口径、不使用新算法，响应标识旧算法与是否进行了本地兜底。读取已保存tag快照始终只读。未来若把新方案推广历史tag，必须定义历史原始榜单与证据可用时点，不能套用今天的当前身份。

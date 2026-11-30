@@ -159,6 +159,17 @@ jjc_ranking_equipment_service = JjcRankingEquipmentViewService(
     overlay_enabled=lambda: getattr(cfg, "JJC_RANKING_DISPLAY_OVERLAY_ENABLED", 0) == 1,
 )
 
+from src.storage.mongo_repos.jjc_ranking_history_repo import JjcRankingHistoryRepo
+from src.services.jx3.jjc_ranking_identity_evidence import RankingIdentityEvidenceService
+from src.services.jx3.jjc_ranking_local_kungfu import JjcRankingLocalKungfuService
+from src.infra.tuilan_ranking_evidence_client import TuilanRankingEvidenceClient
+
+jjc_ranking_history_repo = JjcRankingHistoryRepo()
+jjc_ranking_evidence_client = TuilanRankingEvidenceClient()
+jjc_ranking_identity_evidence_service = RankingIdentityEvidenceService(
+    jjc_ranking_history_repo, request=jjc_ranking_evidence_client.request)
+jjc_ranking_local_kungfu_service = JjcRankingLocalKungfuService(jjc_ranking_history_repo)
+
 jjc_ranking_service = JjcRankingService(
     equipment_service=jjc_ranking_equipment_service,
     arena_time_tag_url=cfg.API_URLS["竞技场时间查询"],
@@ -180,6 +191,8 @@ jjc_ranking_service = JjcRankingService(
     identity_repo=role_identity_repo,
     kungfu_refresh_repo=jjc_kungfu_refresh_repo,
     kungfu_query_service=jjc_kungfu_refresh_service,
+    identity_evidence_service=jjc_ranking_identity_evidence_service,
+    local_kungfu_service=jjc_ranking_local_kungfu_service,
     kungfu_policy=policy_from_config,
     kungfu_tank_list=KUNGFU_TANK_LIST,
 )

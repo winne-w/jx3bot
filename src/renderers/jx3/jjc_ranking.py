@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+import math
 from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
 from jinja2 import Environment
@@ -61,8 +63,34 @@ def _calculate_legendary_percent(members: list[dict[str, Any]]) -> float:
 
 def _coverage_label(rank_data: dict[str, Any]) -> str:
     cache = rank_data.get("kungfu_cache")
-    label = (f"心法覆盖 {(cache.get('coverage') or 0) * 100:.1f}% · "
-             f"未知 {cache.get('unknown', 0)}") if cache else "心法覆盖率未记录"
+    classification = rank_data.get("classification_coverage")
+    if classification is None and cache:
+        classification = cache.get("classification_coverage", cache.get("coverage"))
+
+    def percent(value: Any) -> str:
+        return (f"{value * 100:.1f}%" if type(value) in (int, float)
+                and math.isfinite(value) and 0 <= value <= 1 else "未记录")
+
+    label = f"心法覆盖 {percent(classification)}" if cache or classification is not None else "心法覆盖率未记录"
+    if cache:
+        label += f" · 未知 {cache.get('unknown', 0)}"
+        label += f" · 缓存覆盖 {percent(cache.get('coverage'))}"
+        if cache.get("local_history", 0):
+            label += f" · 本地历史推断 {cache['local_history']}"
+            observed_times = []
+            for lane in ("healer", "dps", "tank"):
+                for members in ((rank_data.get(lane) or {}).get("members") or {}).values():
+                    for member in members:
+                        observed = (member.get("kungfu_history_evidence") or {}).get("observed_at")
+                        if (member.get("kungfu_freshness") == "local_history"
+                                and type(observed) in (int, float) and math.isfinite(observed) and observed > 0):
+                            observed_times.append(observed)
+            if observed_times:
+                try:
+                    time_text = datetime.fromtimestamp(max(observed_times), timezone(timedelta(hours=8))).strftime("%m-%d %H:%M")
+                    label += f" · 最近样本 {time_text}"
+                except (ValueError, OverflowError, OSError):
+                    pass
     if rank_data.get("equipment_source") == "local_win_v2":
         metrics = rank_data.get("equipment_metrics") or {}
         coverage = metrics.get("equipment_coverage")

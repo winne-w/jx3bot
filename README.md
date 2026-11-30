@@ -177,6 +177,16 @@ python test_tuilan_match_history.py
 离线验证：`JJC_TEST_MONGO_URI=mongodb://127.0.0.1:27029/jjc_kungfu_test .venv/bin/python -m unittest tests.test_jjc_kungfu_refresh_repo tests.test_jjc_kungfu_refresh_mongo tests.test_role_identity_ranking_batch`。仅使用隔离本地Mongo测试库，其他单测使用fake，不连接生产上游。手工回归：在隔离环境统计冷榜单→确认逐个直接查询、画像落库及本轮coverage→再次统计确认缓存复用且零心法外呼→更换fixture心法并到期刷新→确认旧快照不变→停止时取消在途HTTP→租约到期后恢复。详见 `openspec/changes/jjc-ranking-kungfu-async-refresh/test-plan.md`。
 
 
+### 排名身份验证与本地心法兜底
+
+`JJC_RANKING_VERIFIED_IDENTITY_ENABLED=1` 开启当前榜的只读身份验证，`JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED=1` 开启实时查询失败后的本地心法推断。两项默认均为 `0`，支持环境变量与私有 `runtime_config.json`，改动后重启；每轮开始冻结配置。后者可独立对有本地原始证明的安全身份生效，不必开启上游身份桥接。合法fresh/stale缓存仍优先，显式历史 `tag` 使用兼容算法，已保存结算榜保持只读。
+
+当前榜ID须先独立验证为数字 `global_id`，随后才按该身份读取历史；转服改名以前的服务器、名字和局部ID可以保留，不能仅凭同名建立关联或写回当前画像。推断窗口为采集anchor前14天与当前赛季的交集，选最近10场已收录3v3胜局，至少3票且严格过半；它表示采集时近期心法，不代表严格只统计结算周。证据不足、冲突或超时仍为未知，不承诺恢复全部角色。
+
+本地成功标记 `local_history / local_match_history / local`，只保存本轮证据，不写权威心法缓存、刷新代次或历史同步水位。新统计四态为fresh、stale、local_history、unknown；缓存覆盖率只计fresh/stale，总心法覆盖率另用 `classification_coverage`。网页和QQ展示本地推断及真实比赛样本时间，旧快照缺失时效时显示“未记录”。无合法当前装备绑定时，心法可以成功而装备仍未知。
+
+部署须同步两份排名HTML和 `public/jjc-equipment-view.js`，先发布兼容reader再启用生成；关闭开关不删除新快照，代码回滚须保留local_history读兼容。操作与验证见[runbook](docs/references/runbook.md)及[本次验收记录](openspec/changes/jjc-ranking-verified-identity-local-fallback/acceptance.md)。历史结算榜重算不在本次范围内。
+
 ## 角色装备与在线查询
 
 - `装备 角色名`、`属性 服务器 角色名`、`装分 角色名`：查询接口已收录装备与属性，图片显示资料采集时间。未提供服务器时使用群绑定；这不是游戏内实时装备更新。

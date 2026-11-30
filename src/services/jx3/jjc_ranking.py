@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import math
 import time
 from uuid import uuid4
 from weakref import WeakKeyDictionary
@@ -27,13 +28,15 @@ from src.infra.jjc_foreground_mongo import ForegroundMongoFailure
 from src.services.jx3.jjc_cache_repo import JjcCacheRepo
 from src.services.jx3.jjc_kungfu_policy import KungfuPolicy, make_scope
 from src.services.jx3.jjc_kungfu_meta import get_jjc_kungfu_catalog
+from src.services.jx3.jjc_kungfu_classifier import select_kungfu
+from src.infra.tuilan_kungfu_client import KungfuQueryError
 from src.services.jx3.jjc_ranking_display import display_context
 from src.storage.mongo_repos.role_identity_repo import RoleIdentityRepo
 from src.storage.mongo_repos.jjc_kungfu_refresh_repo import JjcKungfuRefreshRepo
 from src.services.jx3.tuilan_rate_limit import fixed_sleep, random_sleep
 from src.storage.mongo_repos.jjc_inspect_repo import JjcInspectRepo
 from src.storage.mongo_repos.jjc_ranking_stats_repo import JjcRankingStatsRepo, EquipmentSnapshotError
-from src.services.jx3.jjc_ranking_equipment import equipment_view_statistics
+from src.services.jx3.jjc_ranking_equipment import equipment_view_statistics, kungfu_classification_statistics
 from src.storage.mongo_repos.jjc_sync_repo import JjcSyncRepo
 from src.services.jx3.match_detail_persistence import MatchDetailPersistenceService
 
@@ -54,6 +57,8 @@ _RANKING_KUNGFU_FIELDS = (
     "display_identity_id", "display_locator", "display_scope",
     "display_packet", "display_attempt", "self_kungfu_id",
     "weapon_checked", "teammates_checked",
+    "classification_metadata_version", "ranking_identity_evidence",
+    "kungfu_history_evidence", "kungfu_fallback_reason",
 )
 
 
@@ -88,6 +93,8 @@ class JjcRankingService:
     identity_repo: Any = None
     kungfu_refresh_repo: Any = None
     kungfu_query_service: Any = None
+    identity_evidence_service: Any = None
+    local_kungfu_service: Any = None
     kungfu_policy: Optional[Union[KungfuPolicy, Callable[[], KungfuPolicy]]] = None
 
     equipment_service: Any = None
@@ -142,6 +149,7 @@ class JjcRankingService:
 
     async def resolve_ranking_kungfus(
         self, ranking_data: Dict[str, Any], *, policy: Optional[KungfuPolicy] = None,
+        preserve_ranking_ids: bool = False,
     ) -> Dict[str, Any]:
         """Read cached values; register usable results for future refresh only."""
         policy = policy if policy is not None else self._ranking_kungfu_policy()
@@ -155,12 +163,19 @@ class JjcRankingService:
         valid_names = set(self.kungfu_healer_list + self.kungfu_dps_list + self._tank_kungfu_list())
         canonical_ids = {item["name"]: item["id"] for item in get_jjc_kungfu_catalog()}
         members = []
-        for player, identity in zip(players, identities):
+        for index, (player, identity) in enumerate(zip(players, identities)):
             person = player.get("personInfo") or {}
             server = person.get("server", "未知")
             name = person.get("roleName", "未知")
             if name and str(name).endswith("·" + str(server)):
                 name = name.rsplit("·", 1)[0]
+            ranking_gid = person.get("globalId")
+            if preserve_ranking_ids and ranking_gid not in (None, "") and identity is not None:
+                from src.storage.mongo_repos.jjc_ranking_history_repo import numeric_id
+                if (numeric_id(ranking_gid) is None
+                        or numeric_id(ranking_gid) != numeric_id(identity.get("global_id"))):
+                    identity = None
+                    identities[index] = None
             result = copy.deepcopy(identity.get("jjc_kungfu")) if identity else None
             status = policy.evaluate(result, cutoff, valid_names=valid_names)
             if status["freshness"] != "unknown" and canonical_ids.get(result["name"]) != result["kungfu_id"]:
@@ -174,7 +189,8 @@ class JjcRankingService:
                 "role_id": (identity or {}).get("role_id") or person.get("gameRoleId"),
                 "zone": person.get("zone"),
                 "global_role_id": (identity or {}).get("global_role_id") or person.get("globalRoleId"),
-                "global_id": (identity or {}).get("global_id"),
+                "global_id": (ranking_gid if preserve_ranking_ids and ranking_gid not in (None, "")
+                              else (identity or {}).get("global_id")),
                 "kungfu_freshness": status["freshness"],
                 "kungfu_unknown_reason": status["reason"] if identity else "identity_unresolved",
                 "kungfu_verified_at": result.get("verified_at") if isinstance(result, dict) else None,
@@ -253,6 +269,214 @@ class JjcRankingService:
         except Exception as exc:
             logger.warning("排行榜缺失心法直接查询失败: rank={} exception_type={}", rank, type(exc).__name__)
             return member
+
+    @staticmethod
+    def _identity_guard(identity: Dict[str, Any]) -> tuple:
+        fields = ("_id", "identity_key", "global_id", "global_role_id", "server", "name", "zone",
+                  "game_role_id", "role_id", "profile_observed_at", "role_info_observed_match_time",
+                  "role_info_source", "role_info_updated_at", "global_role_id_refreshed_at",
+                  "global_role_id_refresh_source", "updated_at")
+        return tuple((key, key in identity, type(identity.get(key)).__name__, identity.get(key))
+                     for key in fields)
+
+    async def _ranking_identity_unchanged(self, identity: Optional[Dict[str, Any]]) -> bool:
+        if identity is None:
+            return True
+        if self.identity_repo is None or not callable(getattr(self.identity_repo, "get_by_id", None)):
+            return False
+        current = await self.identity_repo.get_by_id(identity.get("_id"))
+        return isinstance(current, dict) and self._identity_guard(current) == self._identity_guard(identity)
+
+    @staticmethod
+    def _current_ranking_locator(member: Dict[str, Any]) -> Dict[str, Any]:
+        role_id = member.get("game_role_id") or member.get("role_id")
+        return {"server": member.get("server"), "name": member.get("name"), "zone": member.get("zone"),
+                "game_role_id": role_id, "role_id": role_id,
+                **({"global_role_id": member["global_role_id"]} if member.get("global_role_id") else {})}
+
+    @classmethod
+    def _identity_is_current_locator(cls, member: Dict[str, Any], identity: Any) -> bool:
+        if not isinstance(identity, dict) or not identity.get("_id"):
+            return False
+        locator = cls._current_ranking_locator(member)
+        return all(locator.get(key) is not None and str(locator[key]) == str(identity.get(key))
+                   for key in ("server", "name", "zone", "game_role_id", "role_id"))
+
+    async def _query_ranking_live_without_publication(
+        self, member: Dict[str, Any], policy: KungfuPolicy,
+    ) -> Dict[str, Any]:
+        """Query the exact ranking locator without legacy history/cache writes."""
+        client = getattr(self.kungfu_query_service, "client", None)
+        if client is None or not callable(getattr(client, "query", None)):
+            return {"status": "upstream_failure", "reason": "query_service_unavailable"}
+        if getattr(self.kungfu_query_service, "cooldown_until", 0) > time.time():
+            return {"status": "cooldown", "reason": "upstream_cooldown"}
+        locator = self._current_ranking_locator(member)
+        try:
+            evidence = await client.query(locator, dict(policy.scope))
+            control = evidence.get("display_evidence") or {}
+            control = control if isinstance(control, dict) else {}
+            auth, rate_limited = bool(control.get("auth")), control.get("error_code") == "rate_limited"
+            if auth or rate_limited:
+                delay = control.get("retry_after")
+                if type(delay) not in (int, float) or not math.isfinite(delay) or delay <= 0:
+                    delay = 300
+                delay = min(3600, max(300 if auth else 1, delay))
+                self.kungfu_query_service.cooldown_until = max(
+                    getattr(self.kungfu_query_service, "cooldown_until", 0), time.time() + delay)
+            if control.get("error_code") in ("scope_mismatch", "scope_changed"):
+                return {"status": "scope_changed", "reason": "scope_mismatch"}
+            data = evidence.get("indicator_data")
+            info = data.get("role_info") if isinstance(data, dict) else None
+            if not isinstance(info, dict) or any(
+                str(info.get(key) or "") != str(locator.get(key) or "")
+                for key in ("role_id", "zone", "server", "name")
+            ):
+                return {"status": "identity_changed", "reason": "indicator_locator_mismatch"}
+            selected = select_kungfu(data, evidence.get("matches") or [], self.kungfu_pinyin_to_chinese)
+            canonical = {entry["name"]: entry["id"] for entry in get_jjc_kungfu_catalog()}
+            name = selected.get("kungfu")
+            context = {"indicator": {"params": {key: locator[key] for key in ("role_id", "zone", "server")},
+                                     "response": {"code": 0, "data": data}}}
+            if name not in canonical:
+                return {"status": "no_kungfu", "reason": "unknown_kungfu", "request_context": context,
+                        "auth": auth, "rate_limited": rate_limited}
+            return {"status": "success", "ephemeral": True, "request_context": context, "result": {
+                "name": name, "kungfu_id": canonical[name], "source": selected.get("kungfu_selected_source"),
+                "requested_at": evidence.get("requested_at"), "verified_at": evidence.get("verified_at"),
+                "global_role_id": info.get("global_role_id"), "publish_version": None}}
+        except asyncio.CancelledError:
+            raise
+        except KungfuQueryError as exc:
+            if exc.auth or exc.code == "rate_limited":
+                self.kungfu_query_service.cooldown_until = max(
+                    getattr(self.kungfu_query_service, "cooldown_until", 0),
+                    time.time() + max(300, exc.retry_after or 0))
+            status = ("scope_changed" if exc.code == "scope_mismatch" else
+                      "identity_changed" if exc.code == "identity_mismatch" else "upstream_failure")
+            return {"status": status, "reason": exc.code, "auth": exc.auth,
+                    "rate_limited": exc.code == "rate_limited"}
+        except Exception as exc:
+            logger.warning("Ranking live-only query failed: exception_type={}", type(exc).__name__)
+            return {"status": "upstream_failure", "reason": "query_failed"}
+
+    def _ranking_live_member(self, member: Dict[str, Any], outcome: Dict[str, Any],
+                             policy: KungfuPolicy) -> Dict[str, Any]:
+        saved = outcome.get("result")
+        if not isinstance(saved, dict):
+            return member
+        canonical = {entry["name"]: entry["id"] for entry in get_jjc_kungfu_catalog()}
+        name = saved.get("name")
+        if name not in canonical or canonical[name] != saved.get("kungfu_id"):
+            return member
+        if not outcome.get("ephemeral"):
+            status = policy.evaluate(saved, time.time(), valid_names=canonical)
+            if status["freshness"] == "unknown":
+                return member
+            freshness = status["freshness"]
+        else:
+            requested, verified = saved.get("requested_at"), saved.get("verified_at")
+            if not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in (requested, verified)):
+                return member
+            if not requested <= verified <= time.time():
+                return member
+            freshness = "fresh"
+        packet = copy.deepcopy(saved.get("display_packet"))
+        result = {**member, "found": True, "kungfu": name, "kungfu_id": canonical[name],
+                  "kungfu_freshness": freshness, "kungfu_unknown_reason": None,
+                  "kungfu_verified_at": saved.get("verified_at"), "kungfu_source": saved.get("source"),
+                  "kungfu_selected_source": saved.get("source"),
+                  "kungfu_publish_version": saved.get("publish_version"), "kungfu_acquisition": "live",
+                  "display_packet": packet, "display_attempt": copy.deepcopy(saved.get("display_attempt")),
+                  "self_kungfu_id": packet.get("self_kungfu_id") if packet else None,
+                  "weapon_checked": bool(packet and packet.get("weapon_ready")),
+                  "teammates_checked": bool(packet and packet.get("team_ready")),
+                  "weapon_name": packet.get("weapon_name") if packet else None,
+                  "weapon_quality": packet.get("weapon_quality") if packet else None,
+                  "weapon_icon": packet.get("weapon_icon") if packet else None,
+                  "teammates": copy.deepcopy(packet.get("teammates") or []) if packet else []}
+        if saved.get("global_role_id"):
+            result["global_role_id"] = saved["global_role_id"]
+        return result
+
+    async def _query_ranking_member_with_local_fallback(
+        self, member: Dict[str, Any], identity: Optional[Dict[str, Any]],
+        policy: KungfuPolicy, anchor: float, *, identity_enabled: bool,
+        fallback_enabled: bool, round_context: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Separate real-time publication failures from read-only historical evidence."""
+        result = dict(member, classification_metadata_version=1)
+        try:
+            from src.storage.mongo_repos.jjc_ranking_history_repo import numeric_id
+            if member.get("global_id") not in (None, "") and numeric_id(member["global_id"]) is None:
+                return {**result, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
+                        "kungfu_unknown_reason": "global_id_conflict"}
+            if self._identity_is_current_locator(member, identity):
+                outcome = await self.kungfu_query_service.query_now_outcome(identity)
+            else:
+                outcome = await self._query_ranking_live_without_publication(member, policy)
+            if not isinstance(outcome, dict):
+                outcome = {"status": "integrity_failure", "reason": "invalid_query_outcome"}
+            if not await self._ranking_identity_unchanged(identity):
+                return {**result, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
+                        "kungfu_unknown_reason": "identity_changed"}
+            if outcome.get("status") == "success":
+                live = self._ranking_live_member(result, outcome, policy)
+                # A malformed confirmed publication is an integrity error, not
+                # an excuse to silently replace it with a historical result.
+                return live
+            reason = str(outcome.get("reason") or outcome.get("status") or "query_failed")
+            result.update(kungfu_fallback_reason=reason, kungfu_unknown_reason=reason)
+            if outcome.get("status") not in {"upstream_failure", "no_kungfu", "cooldown"}:
+                return result
+            if self.identity_evidence_service is None or not (identity_enabled or fallback_enabled):
+                return result
+            context = dict(outcome.get("request_context") or {})
+            context["identity_bridge_budget"] = round_context.setdefault("identity_bridge_budget", {"roles": 0, "calls": 0})
+            allow_remote = bool(identity_enabled and outcome.get("status") == "no_kungfu"
+                                and not outcome.get("auth") and not outcome.get("rate_limited")
+                                and getattr(self.kungfu_query_service, "cooldown_until", 0) <= time.time())
+            proof = await self.identity_evidence_service.resolve(
+                result, identity, dict(policy.scope), anchor,
+                allow_remote=allow_remote, request_context=context)
+            if proof.get("status") != "verified":
+                result["kungfu_unknown_reason"] = proof.get("reason") or "identity_unresolved"
+                return result
+            if member.get("global_id") and str(member["global_id"]) != str(proof.get("global_id")):
+                result["kungfu_unknown_reason"] = "global_id_conflict"
+                return result
+            evidence = copy.deepcopy(proof["ranking_identity_evidence"])
+            evidence["read_only"] = True
+            canonical = proof.get("canonical_identity_id")
+            # A historical numeric link cannot authorize a profile or queue
+            # rebind. Only the already matching current locator keeps that right.
+            if (not self._identity_is_current_locator(member, identity)
+                    or str(canonical or "") != str((identity or {}).get("_id") or "")):
+                canonical = None
+                evidence.pop("canonical_identity_id", None)
+            if canonical is not None:
+                evidence["canonical_identity_id"] = str(canonical)
+            result.update(global_id=str(proof["global_id"]), ranking_identity_evidence=evidence)
+            if not canonical or str(canonical) != str(result.get("display_identity_id") or ""):
+                for key in ("display_identity_id", "display_locator", "display_packet", "display_attempt"):
+                    result[key] = None
+            if fallback_enabled and self.local_kungfu_service is not None:
+                local = await self.local_kungfu_service.resolve(
+                    result, proof, dict(policy.scope), anchor, fallback_reason=reason)
+                result.update(local)
+                # The classifier returns its input proof for audit, but only
+                # this orchestrator decides whether it grants any write rights.
+                result["ranking_identity_evidence"] = evidence
+            if not await self._ranking_identity_unchanged(identity):
+                return {**member, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
+                        "classification_metadata_version": 1, "kungfu_unknown_reason": "identity_changed"}
+            return result
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Ranking historical classification failed: exception_type={}", type(exc).__name__)
+            return {**result, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
+                    "kungfu_unknown_reason": "classification_unavailable"}
 
     def _api(self) -> JjcApiClient:
         return JjcApiClient(
@@ -1045,6 +1269,11 @@ class JjcRankingService:
         queue_sync_until_time: int,
         request_order: Optional[str] = None,
     ) -> bool:
+        proof = member.get("ranking_identity_evidence")
+        if isinstance(proof, dict) and proof.get("read_only") and not proof.get("canonical_identity_id"):
+            # A new read-only link does not authorize creating/rebinding a queue
+            # entry or publishing onto an unrelated stale same-name identity.
+            return False
         try:
             queued = await repo.enqueue_ranking_member(
                 member,
@@ -1263,22 +1492,33 @@ class JjcRankingService:
             historical = ranking_data.get("explicit_tag") is True
             use_local = bool(getattr(cfg, "JJC_RANKING_KUNGFU_CACHE_ENABLED", 0)) and not historical
             refresh_enabled = bool(getattr(cfg, "JJC_KUNGFU_REFRESH_ENABLED", 0)) and not historical
+            identity_enabled = bool(getattr(cfg, "JJC_RANKING_VERIFIED_IDENTITY_ENABLED", 0)) and not historical
+            fallback_enabled = bool(getattr(cfg, "JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED", 0)) and not historical
+            new_mode = identity_enabled or fallback_enabled
+            anchor = ranking_data.get("cache_time")
+            if anchor is None:
+                anchor = time.time()
+            if new_mode and (type(anchor) not in (int, float) or not math.isfinite(anchor) or anchor <= 0):
+                return {"error": True, "message": "Invalid ranking history anchor"}
             resolved = None
-            if use_local or refresh_enabled:
+            if use_local or refresh_enabled or new_mode:
                 try:
                     # Invalid configuration closes only the new feature, retaining the old path.
                     policy = self._ranking_kungfu_policy()
                 except ValueError as exc:
                     logger.warning("排行榜心法配置无效，关闭新路径: {}", exc)
-                    use_local = refresh_enabled = False
-                if use_local:
-                    resolved = await self.resolve_ranking_kungfus(ranking_data, policy=policy)
+                    use_local = refresh_enabled = new_mode = identity_enabled = fallback_enabled = False
+                if use_local or new_mode:
+                    resolved = await self.resolve_ranking_kungfus(
+                        ranking_data, policy=policy, preserve_ranking_ids=new_mode)
                 elif refresh_enabled:
                     try:
                         resolved = await self.resolve_ranking_kungfus(ranking_data, policy=policy)
                     except Exception as exc:
                         logger.warning("排行榜心法预热登记失败，保留旧统计流程: {}", exc)
                         resolved = {"refresh_degraded": True}
+            classification_enabled = use_local or new_mode
+            round_context: Dict[str, Any] = {}
 
             kungfu_results: list[dict[str, Any]] = []
             ranking_kungfu_lines: list[str] = []
@@ -1301,7 +1541,18 @@ class JjcRankingService:
                     if len(parts) == 2 and parts[1] == str(server):
                         name = parts[0]
 
-                if use_local:
+                if new_mode:
+                    kungfu_info = copy.deepcopy(resolved["members"][i])
+                    kungfu_info["classification_metadata_version"] = 1
+                    if not use_local:
+                        kungfu_info.update(found=False, kungfu=None, kungfu_id=None,
+                                           kungfu_freshness="unknown", kungfu_unknown_reason="cache_bypassed")
+                    if not kungfu_info["found"]:
+                        kungfu_info = await self._query_ranking_member_with_local_fallback(
+                            kungfu_info, resolved["identities"][i], policy, anchor,
+                            identity_enabled=identity_enabled, fallback_enabled=fallback_enabled,
+                            round_context=round_context)
+                elif use_local:
                     kungfu_info = resolved["members"][i]
                     if not kungfu_info["found"]:
                         kungfu_info = await self._query_missing_ranking_kungfu(
@@ -1366,9 +1617,10 @@ class JjcRankingService:
                     "cached_match_detail_latest_win_time": kungfu_info.get("cached_match_detail_latest_win_time"),
                     "cached_match_detail_win_samples": kungfu_info.get("cached_match_detail_win_samples"),
                 }
-                if use_local:
+                if classification_enabled:
                     for field in _RANKING_KUNGFU_FIELDS:
-                        ranking_member[field] = copy.deepcopy(kungfu_info.get(field))
+                        if field in kungfu_info:
+                            ranking_member[field] = copy.deepcopy(kungfu_info[field])
                 kungfu_results.append(ranking_member)
                 if self._should_enqueue_ranking_member_immediately(
                     member=ranking_member,
@@ -1463,7 +1715,7 @@ class JjcRankingService:
                                     "weapon_quality": player_item.get("weapon_quality"),
                                     "weapon_name": player_item.get("weapon_name"),
                                     **({field: copy.deepcopy(player_item.get(field)) for field in
-                                        _RANKING_KUNGFU_FIELDS} if use_local else {}),
+                                        _RANKING_KUNGFU_FIELDS if field in player_item} if classification_enabled else {}),
                                 }
                             )
                         elif kungfu in tank_kungfu:
@@ -1488,7 +1740,7 @@ class JjcRankingService:
                                     "weapon_quality": player_item.get("weapon_quality"),
                                     "weapon_name": player_item.get("weapon_name"),
                                     **({field: copy.deepcopy(player_item.get(field)) for field in
-                                        _RANKING_KUNGFU_FIELDS} if use_local else {}),
+                                        _RANKING_KUNGFU_FIELDS if field in player_item} if classification_enabled else {}),
                                 }
                             )
                         elif kungfu in dps_kungfu:
@@ -1513,7 +1765,7 @@ class JjcRankingService:
                                     "weapon_quality": player_item.get("weapon_quality"),
                                     "weapon_name": player_item.get("weapon_name"),
                                     **({field: copy.deepcopy(player_item.get(field)) for field in
-                                        _RANKING_KUNGFU_FIELDS} if use_local else {}),
+                                        _RANKING_KUNGFU_FIELDS if field in player_item} if classification_enabled else {}),
                                 }
                             )
                         else:
@@ -1576,7 +1828,15 @@ class JjcRankingService:
                 cache_metadata = {"unknown_members": [dict(item, rank=index + 1)
                     for index, item in enumerate(player_data[:max_rank]) if not item.get("found")
                     or item.get("kungfu") not in known_kungfus]}
-                if use_local:
+                if new_mode:
+                    metadata_members = []
+                    for item in player_data[:max_rank]:
+                        lane = ("healer" if item.get("kungfu") in healer_kungfu else
+                                "dps" if item.get("kungfu") in dps_kungfu else
+                                "tank" if item.get("kungfu") in tank_kungfu else "unknown")
+                        metadata_members.append(dict(item, lane=lane))
+                    cache_metadata.update(kungfu_classification_statistics(metadata_members))
+                elif use_local:
                     counts = {key: sum(item.get("kungfu_freshness") == key for item in player_data[:max_rank])
                               for key in ("fresh", "stale", "unknown")}
                     cache_metadata = {
@@ -1586,9 +1846,9 @@ class JjcRankingService:
                     }
                 return {
                     **cache_metadata,
-                    "total_players": actual_count if use_local else max_rank,
+                    "total_players": actual_count if classification_enabled else max_rank,
                     "healer": {
-                        **({"equipment_incomplete": True} if use_local else {}),
+                        **({"equipment_incomplete": True} if classification_enabled else {}),
                         "valid_count": healer_valid_count,
                         "distribution": dict(sorted_healer),
                         "list": sorted_healer,
@@ -1596,7 +1856,7 @@ class JjcRankingService:
                         "members": healer_members,
                     },
                     "dps": {
-                        **({"equipment_incomplete": True} if use_local else {}),
+                        **({"equipment_incomplete": True} if classification_enabled else {}),
                         "valid_count": dps_valid_count,
                         "distribution": dict(sorted_dps),
                         "list": sorted_dps,
@@ -1604,7 +1864,7 @@ class JjcRankingService:
                         "members": dps_members,
                     },
                     "tank": {
-                        **({"equipment_incomplete": True} if use_local else {}),
+                        **({"equipment_incomplete": True} if classification_enabled else {}),
                         "valid_count": tank_valid_count,
                         "distribution": dict(tank_list),
                         "list": tank_list,
@@ -1614,7 +1874,7 @@ class JjcRankingService:
                     "total_valid_count": healer_valid_count + dps_valid_count + tank_valid_count,
                     "invalid_count": invalid_count,
                     "invalid_details": invalid_details,
-                    "unclassified_count": (actual_count if use_local else max_rank) - (healer_valid_count + dps_valid_count + tank_valid_count + invalid_count),
+                    "unclassified_count": (actual_count if classification_enabled else max_rank) - (healer_valid_count + dps_valid_count + tank_valid_count + invalid_count),
                 }
 
             logger.info("正在统计kungfu分布")
@@ -1644,10 +1904,10 @@ class JjcRankingService:
                 equipment_expected = equipment_view.pop("_publication_expected", None)
                 previous_stats = kungfu_stats
                 kungfu_stats = equipment_view_statistics(equipment_view)
-                for range_key, previous in previous_stats.items():
-                    for field in ("kungfu_cache",):
-                        if field in previous:
-                            kungfu_stats[range_key][field] = copy.deepcopy(previous[field])
+                if not new_mode:
+                    for range_key, previous in previous_stats.items():
+                        if "kungfu_cache" in previous:
+                            kungfu_stats[range_key]["kungfu_cache"] = copy.deepcopy(previous["kungfu_cache"])
 
             result: dict[str, Any] = {
                 "_sync_request": sync_request,
@@ -1665,7 +1925,7 @@ class JjcRankingService:
                 result["refresh_degraded"] = bool(ranking_data["refresh_degraded"])
             if resolved is not None:
                 result["refresh_degraded"] = resolved["refresh_degraded"]
-                if use_local:
+                if classification_enabled:
                     result["kungfu_cache_scope"] = copy.deepcopy(resolved["kungfu_cache_scope"])
 
             logger.info("=" * 80)

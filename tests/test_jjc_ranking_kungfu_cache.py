@@ -310,7 +310,7 @@ class RankingKungfuCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("unknown_members", summary["kungfu_statistics"]["top_50"])
 
     async def test_repository_persists_scope_degraded_and_range_coverage(self):
-        collection = SimpleNamespace(update_one=AsyncMock())
+        collection = SimpleNamespace(update_one=AsyncMock(), find_one=AsyncMock(return_value=None))
         repo = JjcRankingStatsRepo(db=SimpleNamespace(jjc_ranking_stat_summaries=collection),
                                    suppress_errors=False)
         payload = {"kungfu_cache_scope": SCOPE, "refresh_degraded": True,

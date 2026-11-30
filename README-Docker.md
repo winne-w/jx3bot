@@ -133,6 +133,14 @@ docker compose up --build -d
 离线验证：`JJC_TEST_MONGO_URI=mongodb://127.0.0.1:27029/jjc_kungfu_test .venv/bin/python -m unittest tests.test_jjc_kungfu_refresh_repo tests.test_jjc_kungfu_refresh_mongo tests.test_role_identity_ranking_batch`。仅使用隔离本地Mongo测试库，其他单测使用fake，不连接生产上游。手工回归：在隔离环境统计冷榜单→确认逐个直接查询、画像落库及本轮coverage→再次统计确认缓存复用且零心法外呼→更换fixture心法并到期刷新→确认旧快照不变→停止时取消在途HTTP→租约到期后恢复。详见 `openspec/changes/jjc-ranking-kungfu-async-refresh/test-plan.md`。
 
 
+### 排名身份验证与本地心法兜底
+
+容器环境变量或私有 `runtime_config.json` 可配置 `JJC_RANKING_VERIFIED_IDENTITY_ENABLED`、`JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED`，两项默认 `0`。修改后重启，每轮开始冻结开关。身份开关允许受控的当前榜关联验证；本地兜底开关可独立使用原始本地证明，不依赖打开上游身份桥接。仅默认当前榜新统计采用新能力，显式历史tag走兼容路径；读取旧结算榜不改库。
+
+先复用合法实时缓存，查询失败且身份验证通过后，按数字global_id读取赛季起点与anchor前14天交集内最近10场已收录3v3胜局，至少3票并严格过半。历史旧名字/旧服务器/旧局部ID是比赛事实，验证同一数字身份后可参与推断；同名不能授权当前查询或主画像迁移。本地结果标为 `local_history`，不写权威缓存、不改刷新代次/同步水位；未知装备不会视作紫武。
+
+新统计 `fresh+stale+local_history+unknown=total`；`kungfu_cache.coverage` 只计fresh/stale，`classification_coverage` 计全部合法分类。旧快照缺freshness时不伪造缓存命中，缓存覆盖率可为null。发布allowlist须包含后端依赖、两份排名HTML及 `public/jjc-equipment-view.js`；先验证读兼容和原始源查询，再分阶段启用。保留线上其他已发布补丁及配置，不能整树覆盖生产。回滚只关新能力或退至支持local_history的reader，不删字段、不重写旧结算榜。实际发布状态以change的验收/交付记录为准，详见 `docs/references/runbook.md`。
+
 ### 排行榜本地最新胜场装备
 
 `JJC_RANKING_LOCAL_WIN_EQUIPMENT_ENABLED=1` 后，按稳定角色 ID 读取本地当前赛季最新一场 3v3 胜场，统一提供装备、队友、橙武统计和紫武筛选。取最新胜场后装备缺失时保留未知，不向更旧胜场回退；心法分类保留原有来源。默认值为 0，支持环境变量与私有 runtime_config.json，修改后重启。`JJC_RANKING_DISPLAY_QUERY_ENABLED` 与 `JJC_RANKING_DISPLAY_OVERLAY_ENABLED` 是既有资料查询和展示覆盖开关，各自默认 0。

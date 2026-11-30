@@ -2772,7 +2772,10 @@
         }
 
         function renderRankingDisplay(member, item) {
-            if (member.equipment_source === "local_win_v2" || member.local_win_packet) return renderLocalEquipmentDisplay(member);
+            const historyNote = member.kungfu_freshness === "local_history" ? renderKungfuHistoryLabel(member) : "";
+            if (member.equipment_source === "local_win_v2" || member.local_win_packet) {
+                return renderLocalEquipmentDisplay(member) + (historyNote ? `<span class="ranking-display-note muted">${escapeHtml(historyNote)}</span>` : "");
+            }
             const shown = applyRankingDisplay(member, item);
             const icons = [];
             if (shown.weapon_icon) icons.push(`<img class="detail-weapon${isLegendaryWeapon(shown) ? " is-legendary" : ""}" src="${escapeHtml(shown.weapon_icon)}" alt="weapon" title="${escapeHtml(shown.weapon_name || "武器")}">`);
@@ -2793,6 +2796,7 @@
             else if (member.kungfu_acquisition === "cache") note = "最近胜场配置：暂无资料";
             if (item?.attempt?.state === "failed" || (item?.attempt?.error_code && item.attempt.state !== "full")) note += `${note ? " · " : ""}最近更新失败`;
             if (item?.read_failed) note += `${note ? " · " : ""}资料检查失败`;
+            if (historyNote) note += `${note ? " · " : ""}${historyNote}`;
             return `<span class="detail-kungfu-row">${icons.join("")}</span>${note ? `<span class="ranking-display-note muted">${escapeHtml(note)}</span>` : ""}`;
         }
         // END RANKING DISPLAY HELPERS
@@ -3009,17 +3013,22 @@
         }
 
         function renderKungfuCoverage(stats) {
+            const cache = stats.kungfu_cache || {};
+            const classification = stats.classification_coverage ?? cache.classification_coverage ?? cache.coverage;
+            const percent = value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
+                ? `${(value * 100).toFixed(1)}%` : "未记录";
+            let text = `心法覆盖 ${percent(classification)}`;
+            text += ` · 未知 ${Number(cache.unknown || 0)}`;
+            if (stats.kungfu_cache) text += ` · 缓存覆盖 ${percent(cache.coverage)}`;
+            if (Number(cache.local_history) > 0) text += ` · 本地推断 ${Number(cache.local_history)}`;
             if (stats.equipment_source === "local_win_v2") {
                 const metrics = stats.source_equipment_metrics || stats.equipment_metrics || {};
                 const coverage = metrics.equipment_coverage == null ? "--" : `${(metrics.equipment_coverage*100).toFixed(1)}%`;
-                const cache = stats.kungfu_cache || {};
-                return `心法覆盖 ${((cache.coverage || 0)*100).toFixed(1)}% · 装备覆盖 ${coverage} · 装备未知 ${metrics.U || 0}`;
+                return `${text} · 装备覆盖 ${coverage} · 装备未知 ${metrics.U || 0}`;
             }
-            const cache = stats.kungfu_cache;
-            if (!cache) return "心法覆盖率未记录";
-            const coverage = (Number(cache.coverage || 0) * 100).toFixed(1);
+            if (!stats.kungfu_cache && classification == null) return "心法覆盖率未记录";
             const equipment = hasIncompleteEquipment(stats.healer, stats.dps);
-            return `心法覆盖 ${coverage}% · 未知 ${Number(cache.unknown || 0)}${equipment ? " · 装备数据不完整，橙武/紫武统计暂不展示" : ""}`;
+            return `${text}${equipment ? " · 装备数据不完整，橙武/紫武统计暂不展示" : ""}`;
         }
 
         function renderRangeCard(rangeKey, rangeLabel, stats, outerTab) {
@@ -3167,6 +3176,16 @@
             }
             const name = String(playerOrName || "").trim();
             return kungfuIconIdByName[name] || "";
+        }
+
+        function renderKungfuHistoryLabel(member) {
+            if (member?.kungfu_freshness !== "local_history") return "";
+            const evidence = member.kungfu_history_evidence || {};
+            const observed = typeof evidence.observed_at === "number" && Number.isFinite(evidence.observed_at)
+                && evidence.observed_at > 0 ? formatTime(evidence.observed_at) : "未记录";
+            const count = Number.isInteger(evidence.sample_count) && evidence.sample_count >= 0 && evidence.sample_count <= 10
+                ? ` · ${evidence.sample_count}场胜局` : "";
+            return `本地历史推断 · 最近样本 ${observed}${count}`;
         }
 
         function resolveRankingKungfuIconId(member) {
