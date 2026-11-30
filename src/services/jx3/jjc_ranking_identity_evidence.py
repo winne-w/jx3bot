@@ -7,9 +7,9 @@ from typing import Any, Dict, Optional
 
 from src.domain.role_name import strip_server_suffix
 from src.storage.mongo_repos.jjc_ranking_history_repo import (
-    HistoryEvidenceError, connect_replay_player, detail_rosters, evidence_digest,
+    HistoryEvidenceError, connect_replay_player, evidence_digest,
     history_window, match_parts, numeric_id, player_global_id, player_locator, timestamp,
-    validate_replay_consistency, replay_team_labels,
+    validate_replay_consistency, replay_team_labels, inspect_detail_rosters,
 )
 
 
@@ -80,26 +80,44 @@ class RankingIdentityEvidenceService:
         if not isinstance(documents, list):
             return _unknown("identity_evidence_read_failed")
         ids, witnesses = set(), []
+        incomplete = False
         start, end = history_window(scope, anchor)
         for document in documents:
             detail, replay = match_parts(document)
-            detail_rosters(detail)
-            validate_replay_consistency(detail, replay)
+            complete = validate_replay_consistency(detail, replay, allow_incomplete=True)
             stamp = timestamp(detail.get("match_time"))
             mid = numeric_id(document.get("match_id"))
             if (stamp is None or not start <= stamp <= end or mid is None
                     or document.get("season_id") not in (None, "", scope["season_id"])):
                 raise HistoryEvidenceError("evidence_conflict")
-            if any(container.get("match_id") not in (None, "") and
-                   numeric_id(container["match_id"]) != mid for container in (detail, replay)):
-                raise HistoryEvidenceError("evidence_conflict")
-            players = replay.get("players")
-            if not isinstance(players, list) or len(players) != 6 or any(not isinstance(p, dict) for p in players):
-                raise HistoryEvidenceError("evidence_conflict")
+            for container in (detail, replay):
+                raw_mid = container.get("match_id")
+                # Official partial responses can report a zero metadata ID.
+                # Keep their visible candidates, but never authorize from this
+                # match, even if its player arrays happen to contain all six.
+                if type(raw_mid) is int and raw_mid == 0 or isinstance(raw_mid, str) and raw_mid == "0":
+                    complete = False
+                elif raw_mid not in (None, "") and numeric_id(raw_mid) != mid:
+                    raise HistoryEvidenceError("evidence_conflict")
+            players = replay.get("players") or []
             numeric_gids = [player_global_id(p, replay=True) for p in players]
             known_gids = [gid for gid in numeric_gids if gid is not None]
             if len(known_gids) != len(set(known_gids)):
                 raise HistoryEvidenceError("evidence_conflict")
+            complete = complete and len(known_gids) == 6
+            incomplete = incomplete or not complete
+            # A partial replay can omit the target that is still explicitly
+            # identified in detail. Keep that observed original locator/G in
+            # the same uniqueness constraint, without treating it as a witness.
+            for _, _, detail_player in inspect_detail_rosters(detail)[0]:
+                if (numeric_id(detail_player.get("role_id")) == locator["role_id"]
+                        and player_locator(detail_player)[0] == locator["server"]):
+                    detail_gid = player_global_id(detail_player)
+                    if detail_gid is not None:
+                        ids.add(detail_gid)
+                    if (detail_player.get("zone") not in (None, "")
+                            and str(detail_player["zone"]).strip() != locator["zone"]):
+                        raise HistoryEvidenceError("identity_zone_unverified")
             matched = [p for p in players if numeric_id(p.get("role_id")) == locator["role_id"]]
             if sum(player_locator(p)[0] == locator["server"] for p in matched) > 1:
                 raise HistoryEvidenceError("evidence_conflict")
@@ -110,19 +128,27 @@ class RankingIdentityEvidenceService:
                     continue
                 gid = player_global_id(player, replay=True)
                 if gid is None:
-                    raise HistoryEvidenceError("evidence_conflict")
-                _, detail_player = connect_replay_player(detail, player, gid)
+                    incomplete = True
+                    continue
+                # Every visible original role/server candidate participates in
+                # uniqueness, even when either roster is partial. Missing rows
+                # supply no proof and do not invent additional identities.
+                ids.add(gid)
+                connection = connect_replay_player(detail, player, gid, allow_incomplete=True)
+                detail_player = connection[1] if connection else {}
                 zones = {str(value).strip() for value in (player.get("zone"), detail_player.get("zone"))
                          if value not in (None, "")}
-                if zones != {locator["zone"]}:
+                if zones and zones != {locator["zone"]}:
                     raise HistoryEvidenceError("identity_zone_unverified")
-                ids.add(gid)
-                if name == locator["name"]:
+                if complete and zones != {locator["zone"]}:
+                    raise HistoryEvidenceError("identity_zone_unverified")
+                if complete and name == locator["name"]:
+                    connect_replay_player(detail, player, gid)
                     witnesses.append((gid, document.get("match_id")))
         if len(ids) > 1:
             return _unknown("identity_ambiguous")
         if not witnesses:
-            return _unknown("identity_unresolved")
+            return _unknown("evidence_incomplete" if incomplete else "identity_unresolved")
         gid = witnesses[0][0]
         return self._verified(member, identity, locator, scope, anchor, gid, "local_replay_locator",
             [mid for witness_gid, mid in witnesses if witness_gid == gid],

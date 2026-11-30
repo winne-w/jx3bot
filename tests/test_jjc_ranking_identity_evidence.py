@@ -209,6 +209,303 @@ class IdentityEvidenceTests(unittest.IsolatedAsyncioTestCase):
         result = await RankingIdentityEvidenceService(Repo([row])).resolve(MEMBER, None, SCOPE, ANCHOR)
         self.assertEqual(result["status"], "verified")
 
+    async def test_incomplete_detail_and_complete_witness_can_verify_identity(self):
+        partial = document(2, stamp=19500)
+        partial["data"]["detail"]["team2"]["players_info"].pop()
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["global_id"], GID)
+        self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
+
+    async def test_missing_target_detail_still_participates_in_global_uniqueness(self):
+        partial = document(2, stamp=19500, gid=str(int(GID) + 20))
+        partial["data"]["detail"]["team1"]["players_info"].pop(0)
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "identity_ambiguous")
+
+    async def test_incomplete_detail_explicit_global_contradiction_still_rejects(self):
+        partial = document(2, stamp=19500)
+        detail = partial["data"]["detail"]
+        detail["team2"]["players_info"].pop()
+        detail["team1"]["players_info"][0]["global_id"] = str(int(GID) + 20)
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_incomplete_detail_other_row_with_target_role_id_is_conflict(self):
+        partial = document(2, stamp=19500)
+        detail = partial["data"]["detail"]
+        detail["team2"]["players_info"].pop()
+        detail["team1"]["players_info"][1]["role_id"] = "101"
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_only_incomplete_detail_never_authorizes_identity(self):
+        partial = document()
+        partial["data"]["detail"]["team2"]["players_info"].pop()
+        result = await RankingIdentityEvidenceService(Repo([partial])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "evidence_incomplete")
+
+    async def test_incomplete_detail_target_missing_can_use_other_complete_witness(self):
+        partial = document(2, stamp=19500)
+        partial["data"]["detail"]["team1"]["players_info"].pop(0)
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
+
+    async def test_incomplete_detail_type_contradiction_still_rejects(self):
+        partial = document(2, stamp=19500)
+        partial["data"]["detail"]["team2"]["players_info"].pop()
+        partial["data"]["detail"]["basic_info"]["type"] = 5
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_incomplete_detail_visible_team_partition_contradiction_rejects(self):
+        partial = document(2, stamp=19500)
+        partial["data"]["detail"]["team2"]["players_info"].pop()
+        for player, label in zip(partial["data"]["replay"]["data"]["players"], (0, 0, 1, 0, 1, 1)):
+            player["team_id"] = label
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_five_player_detail_and_replay_use_only_other_complete_witness(self):
+        partial = document(2, stamp=19500)
+        partial["data"]["detail"]["team2"]["players_info"].pop()
+        partial["data"]["replay"]["data"]["players"].pop()
+        for player in partial["data"]["replay"]["data"]["players"]:
+            player["team"] = "回放阵容队"
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
+
+    async def test_partial_replay_still_contributes_different_gid_without_detail_target(self):
+        partial = document(2, stamp=19500, gid=str(int(GID) + 20))
+        partial["data"]["detail"]["team1"]["players_info"].pop(0)
+        partial["data"]["replay"]["data"]["players"].pop()
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "identity_ambiguous")
+
+    async def test_partial_detail_numeric_locator_remains_constraint_when_replay_target_missing(self):
+        for same_gid in (False, True):
+            with self.subTest(same_gid=same_gid):
+                partial = document(2, stamp=19500)
+                detail = partial["data"]["detail"]
+                detail["team2"]["players_info"].pop()
+                detail["team1"]["players_info"][0].update(
+                    role_id="101", global_id=GID if same_gid else str(int(GID) + 20))
+                partial["data"]["replay"]["data"]["players"].pop(0)
+                result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+                    MEMBER, None, SCOPE, ANCHOR)
+                if same_gid:
+                    self.assertEqual(result["status"], "verified")
+                    self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
+                else:
+                    self.assertEqual(result["reason"], "identity_ambiguous")
+
+    async def test_partial_replay_missing_target_does_not_invent_identity_or_authorize(self):
+        partial = document(2, stamp=19500)
+        partial["data"]["replay"]["data"]["players"].pop(0)
+        service = RankingIdentityEvidenceService(Repo([partial]))
+        result = await service.resolve(MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_incomplete")
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
+
+    async def test_only_five_player_detail_and_replay_never_authorize(self):
+        partial = document()
+        partial["data"]["detail"]["team2"]["players_info"].pop()
+        partial["data"]["replay"]["data"]["players"].pop()
+        result = await RankingIdentityEvidenceService(Repo([partial])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_incomplete")
+
+    async def test_partial_replay_visible_contradictions_block_complete_witness(self):
+        def wrong_gid(detail, replay):
+            detail["team1"]["players_info"][0]["global_id"] = str(int(GID) + 20)
+        def duplicate_gid(detail, replay):
+            replay["players"][2]["global_role_id"] = replay["players"][1]["global_role_id"]
+        def duplicate_local_id(detail, replay):
+            replay["players"][2]["role_id"] = replay["players"][1]["role_id"]
+        def wrong_type(detail, replay):
+            replay["pvp_type"] = 2
+        def wrong_partition(detail, replay):
+            for player, label in zip(replay["players"], (0, 0, 1, 0, 1)):
+                player["teamId"] = label
+        def alias_conflict(detail, replay):
+            replay["players"][1].update(team=1, team_id=2)
+        def wrong_zone(detail, replay):
+            replay["players"][1]["zone"] = "双线区"
+        def wrong_locator(detail, replay):
+            replay["players"][1]["role_name"] = "他人·旧服"
+            detail["team1"]["players_info"][1]["role_id"] = "102"
+        for mutate in (wrong_gid, duplicate_gid, duplicate_local_id, wrong_type,
+                       wrong_partition, alias_conflict, wrong_zone, wrong_locator):
+            with self.subTest(mutate=mutate.__name__):
+                partial = document(2, stamp=19500)
+                detail, replay = partial["data"]["detail"], partial["data"]["replay"]["data"]
+                detail["team2"]["players_info"].pop()
+                replay["players"].pop()
+                mutate(detail, replay)
+                result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+                    MEMBER, None, SCOPE, ANCHOR)
+                self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_partial_replay_valid_explicit_partition_can_coexist_with_witness(self):
+        partial = document(2, stamp=19500)
+        partial["data"]["detail"]["team2"]["players_info"].pop()
+        players = partial["data"]["replay"]["data"]["players"]
+        players.pop()
+        for index, player in enumerate(players):
+            player["teamId"] = "left" if index < 3 else "right"
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+
+    async def test_absent_first_detail_team_does_not_hide_visible_second_team_conflict(self):
+        partial = document(2, stamp=19500)
+        detail = partial["data"]["detail"]
+        detail.pop("team1")
+        replay_players = partial["data"]["replay"]["data"]["players"]
+        for index, player in enumerate(replay_players):
+            player["team_id"] = "left" if index < 3 else "right"
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+        replay_players[4]["team_id"] = "left"
+        replay_players[0]["team_id"] = "right"
+        result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_local_role_ids_may_repeat_across_explicit_servers(self):
+        for partial in (False, True):
+            with self.subTest(partial=partial):
+                row = document(2, stamp=19500)
+                detail = row["data"]["detail"]
+                replay = row["data"]["replay"]["data"]
+                detail["team1"]["players_info"][0]["role_id"] = "101"
+                detail["team1"]["players_info"][1].update(
+                    role_id="101", server="新服", role_name="旁观1·新服")
+                replay["players"][1].update(role_id="101", role_name="旁观1·新服")
+                if partial:
+                    detail["team2"]["players_info"].pop()
+                    replay["players"].pop()
+                result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+                    MEMBER, None, SCOPE, ANCHOR)
+                self.assertEqual(result["status"], "verified")
+
+    async def test_unrelated_zero_local_role_id_is_missing_but_global_identity_remains_usable(self):
+        for sentinel in (0, "0"):
+            for partial in (False, True):
+                with self.subTest(sentinel=sentinel, partial=partial):
+                    row = document(2, stamp=19500)
+                    row["data"]["replay"]["data"]["players"][1]["role_id"] = sentinel
+                    if partial:
+                        row["data"]["detail"]["team2"]["players_info"].pop()
+                        row["data"]["replay"]["data"]["players"].pop()
+                    result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+                        MEMBER, None, SCOPE, ANCHOR)
+                    self.assertEqual(result["status"], "verified")
+
+    async def test_only_exact_zero_sentinel_is_accepted_for_unrelated_role_id(self):
+        for invalid in (False, True, -1, "-1", 0.0, "00", "SK01-WRONG-NAMESPACE"):
+            with self.subTest(invalid=invalid):
+                row = document(2, stamp=19500)
+                row["data"]["replay"]["data"]["players"][1]["role_id"] = invalid
+                result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+                    MEMBER, None, SCOPE, ANCHOR)
+                self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_zero_local_match_metadata_requires_another_complete_witness(self):
+        for container in ("detail", "replay"):
+            for sentinel in (0, "0"):
+                for partial in (False, True):
+                    with self.subTest(container=container, sentinel=sentinel, partial=partial):
+                        row = document(2, stamp=19500)
+                        metadata = row["data"]["detail"] if container == "detail" else row["data"]["replay"]["data"]
+                        metadata["match_id"] = sentinel
+                        if partial:
+                            row["data"]["detail"]["team2"]["players_info"].pop()
+                            row["data"]["replay"]["data"]["players"].pop()
+                        request = AsyncMock()
+                        result = await RankingIdentityEvidenceService(Repo([row]), request=request).resolve(
+                            MEMBER, None, SCOPE, ANCHOR, allow_remote=True)
+                        self.assertEqual(result["reason"], "evidence_incomplete")
+                        request.assert_not_awaited()
+                        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+                            MEMBER, None, SCOPE, ANCHOR)
+                        self.assertEqual(result["status"], "verified")
+                        self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
+
+    async def test_zero_local_match_metadata_does_not_hide_other_global_identity(self):
+        row = document(2, stamp=19500, gid=str(int(GID) + 20))
+        row["data"]["replay"]["data"]["match_id"] = 0
+        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "identity_ambiguous")
+
+    async def test_nonzero_or_malformed_local_match_metadata_still_conflicts(self):
+        for container in ("detail", "replay"):
+            for invalid in (1, -1, "-1", False, True, 0.0, 2.0, "00", "not-a-match"):
+                with self.subTest(container=container, invalid=invalid):
+                    row = document(2, stamp=19500)
+                    metadata = row["data"]["detail"] if container == "detail" else row["data"]["replay"]["data"]
+                    metadata["match_id"] = invalid
+                    result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+                        MEMBER, None, SCOPE, ANCHOR)
+                    self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_outer_match_id_cannot_use_zero_sentinel(self):
+        for invalid in (0, "0", False, 0.0):
+            with self.subTest(invalid=invalid):
+                row = document(2, stamp=19500)
+                row["match_id"] = invalid
+                result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+                    MEMBER, None, SCOPE, ANCHOR)
+                self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_remote_replay_match_id_zero_remains_conflict(self):
+        replay = replay_response([GID] + [str(200 + i) for i in range(1, 6)], current=True)
+        replay["data"]["match_id"] = 0
+        request = AsyncMock(side_effect=[
+            {"code": 0, "data": {"role_info": {
+                "role_id": "101", "zone": "电信区", "server": "旧服", "name": "旧名",
+                "global_role_id": "SK01-FIXTURE-IDENTITY"}}},
+            {"code": 0, "data": [{"match_id": 1, "start_time": 19001, "pvp_type": 3}]}, replay])
+        result = await RankingIdentityEvidenceService(Repo([]), request=request).resolve(
+            MEMBER, None, SCOPE, ANCHOR, allow_remote=True)
+        self.assertEqual(result["reason"], "evidence_conflict")
+        self.assertEqual(request.await_count, 3)
+
+    async def test_missing_rosters_are_incomplete_and_malformed_rosters_conflict(self):
+        for missing in (None, []):
+            with self.subTest(missing=missing):
+                partial = document(2, stamp=19500)
+                partial["data"]["detail"].pop("team2")
+                partial["data"]["replay"]["data"]["players"] = missing
+                result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+                    MEMBER, None, SCOPE, ANCHOR)
+                self.assertEqual(result["status"], "verified")
+        for malformed in ("not a roster", [None], document()["data"]["replay"]["data"]["players"] * 2):
+            partial = document(2, stamp=19500)
+            partial["data"]["replay"]["data"]["players"] = malformed
+            result = await RankingIdentityEvidenceService(Repo([partial, document()])).resolve(
+                MEMBER, None, SCOPE, ANCHOR)
+            self.assertEqual(result["reason"], "evidence_conflict")
+
     async def test_local_identity_accepts_shared_descriptive_team_name(self):
         row = document()
         for player in row["data"]["replay"]["data"]["players"]:

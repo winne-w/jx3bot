@@ -108,33 +108,68 @@ def player_locator(player: Dict[str, Any]) -> Tuple[str, str]:
     return split_display_name(player.get("role_name") or player.get("name"), player.get("server") or "")
 
 
-def detail_rosters(detail: Dict[str, Any]) -> List[Tuple[str, Dict[str, Any], Dict[str, Any]]]:
+def inspect_detail_rosters(detail: Dict[str, Any]) -> Tuple[
+        List[Tuple[str, Dict[str, Any], Dict[str, Any]]], bool]:
+    """Return (visible side/team/player rows, complete 3+3 with declared 3v3).
+
+    Missing teams, rows or mode declarations make the evidence incomplete.
+    Malformed/excess rows and explicit non-3v3 declarations raise conflict.
+    """
     rows = []
+    complete = True
     for side in ("team1", "team2"):
         team = detail.get(side)
-        players = team.get("players_info") if isinstance(team, dict) else None
-        if not isinstance(players, list) or len(players) != 3 or any(not isinstance(p, dict) for p in players):
+        if team is None:
+            complete = False
+            continue
+        if not isinstance(team, dict):
             raise HistoryEvidenceError("evidence_conflict")
+        players = team.get("players_info")
+        if players is None:
+            complete = False
+            continue
+        if not isinstance(players, list) or len(players) > 3 or any(not isinstance(p, dict) for p in players):
+            raise HistoryEvidenceError("evidence_conflict")
+        complete = complete and len(players) == 3
         rows.extend((side, team, player) for player in players)
-    basic = detail.get("basic_info") or {}
+    basic = detail.get("basic_info")
+    if basic is not None and not isinstance(basic, dict):
+        raise HistoryEvidenceError("evidence_conflict")
     declared = [container.get(field) for container in (detail, basic) if isinstance(container, dict)
                 for field in ("type", "match_type", "pvp_type") if container.get(field) not in (None, "")]
-    if not declared or any(numeric_id(value) != "3" for value in declared):
+    if any(numeric_id(value) != "3" for value in declared):
         raise HistoryEvidenceError("evidence_conflict")
+    return rows, complete and bool(declared)
+
+
+def detail_rosters(detail: Dict[str, Any]) -> List[Tuple[str, Dict[str, Any], Dict[str, Any]]]:
+    rows, complete = inspect_detail_rosters(detail)
+    if not complete:
+        raise HistoryEvidenceError("evidence_incomplete")
     return rows
 
 
 def connect_replay_player(detail: Dict[str, Any], replay_player: Dict[str, Any],
-                          global_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Join only inside one match; old names are compared with that match's name."""
-    rows = detail_rosters(detail)
+                          global_id: Optional[str], *, allow_incomplete: bool = False
+                          ) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """Join only inside one match using its observed IDs and locator.
+
+    In incomplete mode a missing numeric G is allowed, absent matching rows
+    return None, and only comparable locator/zone fields are checked. Explicit
+    contradictions always raise evidence_conflict. Strict mode requires a
+    complete detail roster and exactly one fully matching locator.
+    """
+    rows = inspect_detail_rosters(detail)[0] if allow_incomplete else detail_rosters(detail)
     rid = numeric_id(replay_player.get("role_id"))
     replay_server, replay_name = player_locator(replay_player)
     strong = []
     names = []
     for index, (_, _, player) in enumerate(rows):
         gid = player_global_id(player)
-        if gid == global_id or (rid and numeric_id(player.get("role_id")) == rid):
+        detail_server, _ = player_locator(player)
+        same_local_scope = not (detail_server and replay_server and detail_server != replay_server)
+        if ((gid and global_id and gid == global_id)
+                or (rid and same_local_scope and numeric_id(player.get("role_id")) == rid)):
             strong.append(index)
         if player_locator(player) == (replay_server, replay_name) and replay_server and replay_name:
             names.append(index)
@@ -144,12 +179,22 @@ def connect_replay_player(detail: Dict[str, Any], replay_player: Dict[str, Any],
         raise HistoryEvidenceError("evidence_conflict")
     candidates = strong or names
     if len(candidates) != 1:
+        if allow_incomplete:
+            return None
         raise HistoryEvidenceError("evidence_conflict")
     _, team, player = rows[candidates[0]]
     gid = player_global_id(player)
     detail_rid = numeric_id(player.get("role_id"))
-    if ((gid and gid != global_id) or (rid and detail_rid and rid != detail_rid)
-            or (player_locator(player) != (replay_server, replay_name))):
+    detail_server, detail_name = player_locator(player)
+    locator_conflict = ((detail_server and replay_server and detail_server != replay_server)
+                        or (detail_name and replay_name and detail_name != replay_name))
+    if ((gid and global_id and gid != global_id) or (rid and detail_rid and rid != detail_rid)
+            or (locator_conflict if allow_incomplete else
+                (detail_server, detail_name) != (replay_server, replay_name))):
+        raise HistoryEvidenceError("evidence_conflict")
+    if (allow_incomplete and player.get("zone") not in (None, "")
+            and replay_player.get("zone") not in (None, "")
+            and str(player["zone"]).strip() != str(replay_player["zone"]).strip()):
         raise HistoryEvidenceError("evidence_conflict")
     return team, player
 
@@ -176,38 +221,90 @@ def replay_team_labels(players):
     return labels
 
 
-def validate_replay_consistency(detail, replay):
+def validate_replay_consistency(detail: Dict[str, Any], replay: Dict[str, Any], *,
+                                allow_incomplete: bool = False) -> bool:
     """Reject explicit raw type, identity or team contradictions within one match.
 
     Missing optional replay fields do not fabricate new requirements. Team labels
     are compared as partitions, without assuming the vendor's numbering scheme.
+    Return roster completeness; incomplete mode checks every visible row but
+    permits absence. Strict mode raises evidence_incomplete for missing rows.
+    Callers must separately require the target's numeric G and locator proof.
     """
     declared = [replay[key] for key in ("pvp_type", "match_type")
                 if replay.get(key) not in (None, "")]
     if any(numeric_id(value) != "3" for value in declared):
         raise HistoryEvidenceError("evidence_conflict")
+    rows, detail_complete = inspect_detail_rosters(detail)
     players = replay.get("players")
-    if not isinstance(players, list) or len(players) != 6 or any(not isinstance(p, dict) for p in players):
+    if players is None:
+        players = []
+    if not isinstance(players, list) or len(players) > 6 or any(not isinstance(p, dict) for p in players):
         raise HistoryEvidenceError("evidence_conflict")
     gids = [player_global_id(p, replay=True) for p in players]
     known = [gid for gid in gids if gid is not None]
     if len(set(known)) != len(known):
         raise HistoryEvidenceError("evidence_conflict")
-    labels = replay_team_labels(players)
-    if any(label is not None for label in labels):
-        if any(label is None for label in labels) or len(set(labels)) != 2:
+    # Validate every visible strong ID, even on rows that cannot authorize a
+    # locator. Partial responses must not hide an already observed conflict.
+    detail_gids = [player_global_id(player) for _, _, player in rows]
+    known_detail = [gid for gid in detail_gids if gid is not None]
+    if len(set(known_detail)) != len(known_detail):
+        raise HistoryEvidenceError("evidence_conflict")
+    for player in players + [row[2] for row in rows]:
+        raw_role_id = player.get("role_id")
+        # The vendor uses integer/string zero for an unavailable local ID.
+        # This says nothing about a separately present numeric global ID.
+        unavailable = (raw_role_id in (None, "") or type(raw_role_id) is int and raw_role_id == 0
+                       or isinstance(raw_role_id, str) and raw_role_id == "0")
+        if not unavailable and numeric_id(raw_role_id) is None:
             raise HistoryEvidenceError("evidence_conflict")
-        if sorted(labels.count(label) for label in set(labels)) != [3, 3]:
+    for roster in (players, [row[2] for row in rows]):
+        local_ids = [(numeric_id(player.get("role_id")), player_locator(player)[0]) for player in roster]
+        stated = [pair for pair in local_ids if all(pair)]
+        if len(set(stated)) != len(stated):
+            raise HistoryEvidenceError("evidence_conflict")
+    labels = replay_team_labels(players)
+    connections = []
+    partial_join = allow_incomplete or not detail_complete or len(players) != 6
+    if partial_join:
+        for player, gid in zip(players, gids):
+            connection = connect_replay_player(detail, player, gid, allow_incomplete=True)
+            if connection is None and detail_complete:
+                # With all detail rows available, a fully stated locator has
+                # nowhere to be absent. Missing locator fields remain incomplete.
+                server, name = player_locator(player)
+                if server and name:
+                    raise HistoryEvidenceError("evidence_conflict")
+            connections.append(connection)
+    if any(label is not None for label in labels):
+        known_labels = [label for label in labels if label is not None]
+        if len(set(known_labels)) > 2 or any(known_labels.count(label) > 3 for label in set(known_labels)):
+            raise HistoryEvidenceError("evidence_conflict")
+        if len(players) == 6 and (
+                any(label is None for label in labels) or len(set(labels)) != 2
+                or sorted(labels.count(label) for label in set(labels)) != [3, 3]):
             raise HistoryEvidenceError("evidence_conflict")
         sides = {}
-        for player, gid, label in zip(players, gids, labels):
-            if gid is None:
+        for index, (player, gid, label) in enumerate(zip(players, gids, labels)):
+            if partial_join:
+                connection = connections[index]
+                if connection is None or label is None:
+                    continue
+                team, _ = connection
+            elif gid is None:
                 raise HistoryEvidenceError("evidence_conflict")
-            team, _ = connect_replay_player(detail, player, gid)
-            side = "team1" if team is detail["team1"] else "team2"
+            else:
+                team, _ = connect_replay_player(detail, player, gid)
+            side = "team1" if team is detail.get("team1") else "team2"
             sides.setdefault(label, set()).add(side)
-        if any(len(value) != 1 for value in sides.values()) or len(set.union(*sides.values())) != 2:
+        if (any(len(value) != 1 for value in sides.values())
+                or len({next(iter(value)) for value in sides.values()}) != len(sides)):
             raise HistoryEvidenceError("evidence_conflict")
+    complete = detail_complete and len(players) == 6
+    if not allow_incomplete and not complete:
+        raise HistoryEvidenceError("evidence_incomplete")
+    return complete
 
 
 def winning_sample(document: Dict[str, Any], global_id: str, scope: Dict[str, Any],

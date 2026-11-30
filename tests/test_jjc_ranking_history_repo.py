@@ -338,6 +338,96 @@ class HistoryReadTests(unittest.IsolatedAsyncioTestCase):
         result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
         self.assertEqual(result["status"], "ok")
 
+    async def test_partial_victory_in_recent_prefix_is_not_replaced_by_eleventh_win(self):
+        partial = document(30, stamp=19900)
+        partial["data"]["detail"]["team2"]["players_info"].pop()
+        rows = [partial] + [document(i, stamp=19000 + i) for i in range(1, 15)]
+        result = await JjcRankingHistoryRepo(db=Database(rows)).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "evidence_incomplete")
+        self.assertNotIn("samples", result)
+
+    async def test_partial_detail_mutation_remains_in_identity_observation_fingerprint(self):
+        partial = document(2, stamp=19500)
+        partial["data"]["detail"]["team2"]["players_info"].pop()
+        db = Database([partial, document()])
+        def mutate(call, rows):
+            if call in (2, 4):
+                rows[0]["data"]["detail"]["team1"]["players_info"][0]["role_name"] += "变"
+        db.jjc_match_detail.on_find = mutate
+        result = await JjcRankingHistoryRepo(db=db).read_identity_candidates(
+            {"role_id": "101"}, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "identity_evidence_changed")
+
+    async def test_partial_replay_victory_is_not_replaced_by_eleventh_win(self):
+        partial = document(30, stamp=19900)
+        partial["data"]["replay"]["data"]["players"].pop()
+        rows = [partial] + [document(i, stamp=19000 + i) for i in range(1, 15)]
+        result = await JjcRankingHistoryRepo(db=Database(rows)).read_recent_wins(GID, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_incomplete")
+        self.assertNotIn("samples", result)
+
+    async def test_partial_replay_mutation_remains_in_identity_observation_fingerprint(self):
+        partial = document(2, stamp=19500)
+        partial["data"]["replay"]["data"]["players"].pop()
+        db = Database([partial, document()])
+        def mutate(call, rows):
+            if call in (2, 4):
+                rows[0]["data"]["replay"]["data"]["players"][0]["global_role_id"] += "1"
+        db.jjc_match_detail.on_find = mutate
+        result = await JjcRankingHistoryRepo(db=db).read_identity_candidates(
+            {"role_id": "101"}, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "identity_evidence_changed")
+
+    async def test_complete_match_rejects_unrelated_visible_strong_id_corruption(self):
+        def duplicate_gid(detail, replay):
+            detail["team1"]["players_info"][1]["global_id"] = "200000000000001"
+            detail["team2"]["players_info"][0]["global_id"] = "200000000000001"
+        def malformed_role_id(detail, replay):
+            replay["players"][3]["role_id"] = "SK01-WRONG-NAMESPACE"
+        def duplicate_role_id(detail, replay):
+            replay["players"][3]["role_id"] = replay["players"][4]["role_id"]
+        for mutate in (duplicate_gid, malformed_role_id, duplicate_role_id):
+            with self.subTest(mutate=mutate.__name__):
+                row = document()
+                mutate(row["data"]["detail"], row["data"]["replay"]["data"])
+                result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+                self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_non_target_zero_role_id_sentinel_preserves_numeric_global_sample(self):
+        for sentinel in (0, "0"):
+            with self.subTest(sentinel=sentinel):
+                row = document()
+                row["data"]["replay"]["data"]["players"][1]["role_id"] = sentinel
+                result = await JjcRankingHistoryRepo(db=Database([row])).read_recent_wins(GID, SCOPE, ANCHOR)
+                self.assertEqual(result["status"], "ok")
+                self.assertEqual(len(result["samples"]), 1)
+
+    async def test_zero_match_metadata_is_not_relaxed_for_strict_victory_sample(self):
+        for container in ("detail", "replay"):
+            for sentinel in (0, "0"):
+                with self.subTest(container=container, sentinel=sentinel):
+                    row = document(30, stamp=19900)
+                    metadata = row["data"]["detail"] if container == "detail" else row["data"]["replay"]["data"]
+                    metadata["match_id"] = sentinel
+                    rows = [row] + [document(i, stamp=19000 + i) for i in range(1, 15)]
+                    result = await JjcRankingHistoryRepo(db=Database(rows)).read_recent_wins(GID, SCOPE, ANCHOR)
+                    self.assertEqual(result["reason"], "evidence_conflict")
+                    self.assertNotIn("samples", result)
+
+    def test_missing_rows_are_incomplete_but_malformed_or_excess_rows_conflict(self):
+        from src.storage.mongo_repos.jjc_ranking_history_repo import detail_rosters, HistoryEvidenceError
+        partial = document()["data"]["detail"]
+        partial["team2"]["players_info"].pop()
+        with self.assertRaisesRegex(HistoryEvidenceError, "^evidence_incomplete$"):
+            detail_rosters(partial)
+        for malformed in ("not a roster", [None], document()["data"]["detail"]["team1"]["players_info"] * 2):
+            detail = document()["data"]["detail"]
+            detail["team2"]["players_info"] = malformed
+            with self.subTest(malformed=type(malformed).__name__):
+                with self.assertRaisesRegex(HistoryEvidenceError, "^evidence_conflict$"):
+                    detail_rosters(detail)
+
 
 if __name__ == "__main__":
     unittest.main()
