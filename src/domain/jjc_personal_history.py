@@ -72,7 +72,8 @@ def validate_provenance(value):
             or type(value["tag"]) is not int or positive(value["tag"]) is None
             or not _text(value["history_sk01"]) or not value["history_sk01"].startswith("SK01-")
             or not value["history_sk01"].isascii() or any(c.isspace() for c in value["history_sk01"])
-            or len(value["history_sk01"]) <= 5 or not _text(value["person_id"])
+            or len(value["history_sk01"]) <= 5
+            or (value["person_id"] is not None and not _text(value["person_id"]))
             or not _hash(value["raw_row_fingerprint"]) or not isinstance(value["locator"], dict)
             or set(value["locator"]) != {"name", "server", "zone", "game_role_id"}):
         raise ValueError("invalid_personal_provenance")
@@ -93,7 +94,9 @@ def ranking_personal_provenance(raw_row, tag):
         raise ValueError("invalid_personal_provenance")
     sks = [v for v in (person.get("gameGlobalRoleId"), raw_row.get("globalId")) if v not in (None, "")]
     accounts = [v for v in (raw_row.get("personId"), (nested or {}).get("id")) if v not in (None, "")]
-    if not sks or not accounts or any(v != sks[0] for v in sks) or any(v != accounts[0] for v in accounts):
+    if (not sks or any(v != sks[0] for v in sks)
+            or (accounts and any(v != accounts[0] for v in accounts))
+            or (not accounts and len(sks) != 2)):
         raise ValueError("personal_provenance_conflict")
     server = person.get("server")
     record = source_member({"rank": raw_row.get("rankNum"), "score": raw_row.get("score"),
@@ -101,7 +104,7 @@ def ranking_personal_provenance(raw_row, tag):
         "zone": person.get("zone"), "game_role_id": person.get("gameRoleId")})
     answer = {"source": "arena_ranking", "tag": tag, "rank": record.pop("rank"),
         "score": record.pop("score"), "locator": record, "history_sk01": sks[0],
-        "person_id": accounts[0], "raw_row_fingerprint": digest(raw_row)}
+        "person_id": accounts[0] if accounts else None, "raw_row_fingerprint": digest(raw_row)}
     validate_provenance(answer)
     return answer
 
@@ -159,7 +162,8 @@ def validate_personal_member(member, scope, completed_at):
             or not _text(latest["zone"]) or type(latest["total_mmr"]) is not int
             or latest["total_mmr"] < 0):
         raise ValueError("invalid_personal_latest_win")
-    if (original["server"] != provenance["locator"]["server"]
+    accountless = provenance["person_id"] is None
+    if ((accountless or original["server"] != provenance["locator"]["server"])
             and (latest["server"] != original["server"] or latest["zone"] != original["zone"]
                  or latest["total_mmr"] != original["score"])):
         raise ValueError("personal_historical_server_unverified")
@@ -194,6 +198,8 @@ def validate_personal_member(member, scope, completed_at):
             or any(not _text(v) for v in packet["missing_reasons"].values())
             or proof.get("packet_digest") != digest(packet)):
         raise ValueError("invalid_personal_packet")
+    if accountless and packet["equipment_state"] != "unknown":
+        raise ValueError("invalid_personal_weapon")
     if packet["equipment_state"] == "unknown":
         if any(packet[k] is not None for k in ("weapon_name", "weapon_quality", "weapon_icon")):
             raise ValueError("invalid_personal_weapon")

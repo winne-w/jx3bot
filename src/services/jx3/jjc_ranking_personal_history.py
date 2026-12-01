@@ -221,23 +221,31 @@ class RankingPersonalHistoryService:
                     raise ValueError(stop_reason)
                 check()
                 prefix, wins = self._prefix(raw, scope, anchor)
-                if original["server"] != provenance["locator"]["server"]:
+                if provenance["person_id"] is None or original["server"] != provenance["locator"]["server"]:
                     head = prefix[0]
                     if (head["server"] != original["server"] or head["zone"] != original["zone"]
                             or head["total_mmr"] != original["score"] or head != wins[0]):
                         raise ValueError("personal_historical_server_unverified")
                 latest = wins[0]
                 check()
-                try:
-                    weapon = await asyncio.wait_for(self.history_repo.read_self_weapon(
-                        deepcopy(provenance), deepcopy(latest), deepcopy(scope), anchor),
-                        max(0.001, deadline - time.monotonic()))
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    weapon = {"status": "unknown", "reason": "personal_weapon_read_failed",
-                              "fingerprint": digest({"reason": "personal_weapon_read_failed"}),
-                              "packet": unknown_packet(latest, "personal_weapon_read_failed")}
+                if provenance["person_id"] is None:
+                    # History belongs to the original ranking SK01, but the
+                    # same-match equipment join still requires an account.
+                    reason = "personal_weapon_account_missing"
+                    weapon = {"status": "unknown", "reason": reason,
+                              "fingerprint": digest({"reason": reason}),
+                              "packet": unknown_packet(latest, reason)}
+                else:
+                    try:
+                        weapon = await asyncio.wait_for(self.history_repo.read_self_weapon(
+                            deepcopy(provenance), deepcopy(latest), deepcopy(scope), anchor),
+                            max(0.001, deadline - time.monotonic()))
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        weapon = {"status": "unknown", "reason": "personal_weapon_read_failed",
+                                  "fingerprint": digest({"reason": "personal_weapon_read_failed"}),
+                                  "packet": unknown_packet(latest, "personal_weapon_read_failed")}
                 check()
                 if (not isinstance(weapon, dict) or not isinstance(weapon.get("packet"), dict)
                         or not isinstance(weapon.get("fingerprint"), str)):

@@ -411,7 +411,9 @@ class JjcKungfuRefreshService:
                 attempt = task.get("_direct_outcome")
                 if not isinstance(attempt, dict):
                     return self._direct_outcome("integrity_failure", "unclassified_execution_result", task=task)
-                if attempt["status"] in ("upstream_failure", "no_kungfu"):
+                if (attempt["status"] in ("upstream_failure", "no_kungfu")
+                        or attempt["status"] == "identity_changed"
+                        and attempt["reason"] == "query_token_mismatch"):
                     # A failed external call is not proof the role stayed put.
                     # Re-read its exact locator before allowing read-only fallback.
                     if not _same_recovery_value(self._policy().scope, policy.scope):
@@ -509,7 +511,8 @@ class JjcKungfuRefreshService:
                 logger.error("JJC kungfu upstream cooling down: code={} seconds={}", exc.code, delay)
             if exc.code in ("scope_mismatch", "scope_changed"):
                 status = "scope_changed"
-            elif exc.code in ("identity_mismatch", "identity_changed", "invalid_identity", "identity_unresolved"):
+            elif exc.code in ("identity_mismatch", "query_token_mismatch", "identity_changed",
+                              "invalid_identity", "identity_unresolved"):
                 status = "identity_changed"
             else:
                 status = "upstream_failure"

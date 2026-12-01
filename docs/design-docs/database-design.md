@@ -1,5 +1,11 @@
 # 数据库设计
 
+## 排名独立证据恢复补充（2026-12-01）
+
+不新增集合、索引或配置。`ranking_identity_evidence.classification_only=true` 仅描述本轮独立读取，不授予canonical绑定或队列写权限；历史大区候选的所有G仍参与唯一性约束。个人provenance的`person_id`可为null，仅缺账号新路径要求原榜双SK一致、最新在窗胜场server/zone/score匹配，个人武器包强制unknown且不读取装备；旧非空账号合同和revision不变。
+
+显式管理修复以原始summary及原榜BSON/摘要为输入，只替换授权原未知成员，保留其他成员完整BSON和原锚点，使用原有单summary作为V2唯一发布点；details/flat由同view派生，独立峰值不改。新member/view revision隔离旧派生缓存。原文CAS使用有序objectToArray equality及数字BSON类型约束，拒绝metadata/类型漂移，备份/幂等/未知结果精确读回/回滚均要求同版本原文。不改变普通publish_equipment_snapshot或既有画像CAS合同。
+
 更新时间：2026-11-30
 
 ## 本人历史仅个人配置来源

@@ -29,6 +29,122 @@ def replay_response(ids, *, current=False):
 
 
 class IdentityEvidenceTests(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def historical_zone_row(gid=GID):
+        row = document(2, stamp=19500, gid=gid)
+        row["data"]["detail"]["team1"]["players_info"][0].update(
+            role_id="101", global_id=gid, zone="历史大区")
+        row["data"]["replay"]["data"]["players"][0]["zone"] = "历史大区"
+        return row
+
+    async def test_same_gid_historical_zone_with_exact_witness_is_classification_only(self):
+        rows = [self.historical_zone_row(), document()]
+        original = copy.deepcopy(rows)
+        identity = dict(MEMBER, _id="fixture-identity", global_id=GID)
+        result = await RankingIdentityEvidenceService(Repo(rows)).resolve(MEMBER, identity, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["global_id"], GID)
+        self.assertIs(result["classification_only"], True)
+        self.assertIs(result["ranking_identity_evidence"]["classification_only"], True)
+        self.assertNotIn("canonical_identity_id", result)
+        self.assertNotIn("canonical_identity_id", result["ranking_identity_evidence"])
+        self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
+        self.assertEqual(rows, original)
+
+    async def test_ordinary_exact_zone_proof_keeps_existing_canonical_contract(self):
+        identity = dict(MEMBER, _id="fixture-identity", global_id=GID)
+        result = await RankingIdentityEvidenceService(Repo([document()])).resolve(
+            MEMBER, identity, SCOPE, ANCHOR)
+        self.assertEqual(result["canonical_identity_id"], "fixture-identity")
+        self.assertNotIn("classification_only", result)
+        self.assertNotIn("classification_only", result["ranking_identity_evidence"])
+
+    async def test_historical_zone_alone_or_wrong_current_name_cannot_authorize(self):
+        for rows in ([self.historical_zone_row()],
+                     [self.historical_zone_row(), document(name="different-name")]):
+            with self.subTest(count=len(rows)):
+                request = AsyncMock()
+                result = await RankingIdentityEvidenceService(Repo(rows), request=request).resolve(
+                    MEMBER, None, SCOPE, ANCHOR, allow_remote=True)
+                self.assertEqual(result["reason"], "identity_zone_unverified")
+                request.assert_not_awaited()
+
+    async def test_historical_zone_different_gid_cannot_hide_behind_current_witness(self):
+        row = self.historical_zone_row(gid=str(int(GID) + 1))
+        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "identity_ambiguous")
+
+    async def test_historical_zone_without_any_target_gid_still_fails(self):
+        row = self.historical_zone_row()
+        row["data"]["detail"]["team1"]["players_info"][0].pop("global_id")
+        row["data"]["replay"]["data"]["players"][0].pop("global_role_id")
+        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "identity_zone_unverified")
+
+    async def test_historical_detail_without_gid_can_use_exact_same_match_replay_connection(self):
+        row = self.historical_zone_row()
+        row["data"]["detail"]["team1"]["players_info"][0].pop("global_id")
+        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["status"], "verified")
+        self.assertTrue(result["classification_only"])
+
+    async def test_historical_detail_connection_constrains_gid_when_replay_local_id_is_zero(self):
+        for same_gid in (True, False):
+            with self.subTest(same_gid=same_gid):
+                gid = GID if same_gid else str(int(GID) + 20)
+                row = self.historical_zone_row(gid=gid)
+                detail = row["data"]["detail"]
+                replay = row["data"]["replay"]["data"]
+                detail["team1"]["players_info"][0].pop("global_id")
+                replay["players"][0]["role_id"] = 0
+                # This other server's local ID makes the historical document
+                # visible to the role-ID query, but cannot identify our target.
+                detail["team1"]["players_info"][1].update(
+                    role_id="101", server="另服", role_name="旁观1·另服")
+                replay["players"][1].update(role_id=101, role_name="旁观1·另服")
+                result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+                    MEMBER, None, SCOPE, ANCHOR)
+                if same_gid:
+                    self.assertEqual(result["status"], "verified")
+                    self.assertTrue(result["classification_only"])
+                    self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
+                else:
+                    self.assertEqual(result["reason"], "identity_ambiguous")
+
+    async def test_all_replay_gid_candidates_connected_to_one_historical_target_constrain_identity(self):
+        row = self.historical_zone_row()
+        detail = row["data"]["detail"]
+        replay = row["data"]["replay"]["data"]
+        detail["team1"]["players_info"][0].pop("global_id")
+        replay["players"][0]["role_id"] = 0
+        # Both zero-ID rows can join the same no-G detail row by exact name.
+        # Seeing the expected first G must not hide the second, conflicting G.
+        replay["players"][1].update(role_id=0, role_name="旧名·旧服", zone="历史大区")
+        detail["team1"]["players_info"][2].update(
+            role_id="101", server="另服", role_name="旁观2·另服")
+        replay["players"][2].update(role_id=101, role_name="旁观2·另服")
+        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "identity_ambiguous")
+
+    async def test_same_match_zone_conflict_remains_hard_failure(self):
+        row = self.historical_zone_row()
+        row["data"]["replay"]["data"]["players"][0]["zone"] = MEMBER["zone"]
+        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "evidence_conflict")
+
+    async def test_complete_record_missing_all_zone_evidence_still_fails(self):
+        row = self.historical_zone_row()
+        row["data"]["detail"]["team1"]["players_info"][0].pop("zone")
+        row["data"]["replay"]["data"]["players"][0].pop("zone")
+        result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
+            MEMBER, None, SCOPE, ANCHOR)
+        self.assertEqual(result["reason"], "identity_zone_unverified")
+
     async def test_original_current_locator_witness_verifies_numeric_gid(self):
         result = await RankingIdentityEvidenceService(Repo([document()])).resolve(
             MEMBER, None, SCOPE, ANCHOR)
@@ -321,14 +437,16 @@ class IdentityEvidenceTests(unittest.IsolatedAsyncioTestCase):
                         else:
                             self.assertEqual(result["reason"], "identity_ambiguous")
 
-    async def test_missing_replay_gid_still_checks_same_match_detail_zone(self):
+    async def test_historical_detail_zone_with_known_gid_can_only_classify_from_another_witness(self):
         row = document(2, stamp=19500)
         row["data"]["replay"]["data"]["players"][0].pop("global_role_id")
         detail_player = row["data"]["detail"]["team1"]["players_info"][0]
         detail_player.update(global_id=GID, zone="双线区")
         result = await RankingIdentityEvidenceService(Repo([row, document()])).resolve(
             MEMBER, None, SCOPE, ANCHOR)
-        self.assertEqual(result["reason"], "identity_zone_unverified")
+        self.assertEqual(result["status"], "verified")
+        self.assertTrue(result["classification_only"])
+        self.assertEqual(result["ranking_identity_evidence"]["match_ids"], [1])
 
     async def test_missing_replay_gid_with_detail_gid_alone_never_authorizes(self):
         row = document(2, stamp=19500)

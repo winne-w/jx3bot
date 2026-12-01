@@ -1,5 +1,11 @@
 # PROJECT_CONTEXT.md
 
+## 排名独立证据恢复（2026-12-01，本轮待发布）
+
+需求与验收见 `openspec/changes/jjc-ranking-evidence-recovery/`。完整定位一致但SK01不同产生专用失败，仍拒绝实时发布，仅可用独立本地证明恢复本轮心法；真实身份/scope/租约/发布完整性失败继续停止。当前大区完整见证和全部候选唯一G可与同G历史大区记录并存，新例外classification_only不得获得canonical/显示绑定或队列写权。原榜缺账号的个人心法仅在双SK一致、双读和最新胜场区服分数匹配时可用，武器service/repo零读取拒绝、reader强制未知且无队友，旧账号齐全路径兼容。
+
+管理修复 `src/services/jx3/jjc_ranking_snapshot_repair.py` 只接受显式原未知集合和已验证替换行；保留其余冻结行完整BSON、原anchor/header/policy/checked_at，纯聚合重建统计/revision，以真实完成时间和单summary原文CAS发布，支持幂等、未知结果读回及受控回滚。普通读/后台不自动修旧榜，不重选全榜装备，不重算独立峰值；实际操作须先冻结原始榜单并验证BSON备份。新无账号证明发布后，回滚须先CAS恢复数据或保留兼容reader。
+
 本文件是仓库级项目上下文单一事实源。`AGENTS.md` 与 `CLAUDE.md` 不再重复维护项目说明；涉及仓库事实、架构、约束、验证、文档联动时，统一以本文件为准。
 
 ## 你在维护什么
