@@ -1,12 +1,14 @@
 # PROJECT_CONTEXT.md
 
-## 排名独立证据恢复（2026-12-01，本轮待发布）
+## 排名独立证据恢复（2026-12-01，已发布并完成24人补齐）
 
-需求与验收见 `openspec/changes/jjc-ranking-evidence-recovery/`。完整定位一致但SK01不同产生专用失败，仍拒绝实时发布，仅可用独立本地证明恢复本轮心法；真实身份/scope/租约/发布完整性失败继续停止。当前大区完整见证和全部候选唯一G可与同G历史大区记录并存，新例外classification_only不得获得canonical/显示绑定或队列写权。原榜缺账号的个人心法仅在双SK一致、双读和最新胜场区服分数匹配时可用，武器service/repo零读取拒绝、reader强制未知且无队友，旧账号齐全路径兼容。
+需求与验收见 `openspec/changes/archive/2026-12-01-jjc-ranking-evidence-recovery/`。完整定位一致但SK01不同产生专用失败，仍拒绝实时发布，仅可用独立本地证明恢复本轮心法；真实身份/scope/租约/发布完整性失败继续停止。当前大区完整见证和全部候选唯一G可与同G历史大区记录并存，新例外classification_only不得获得canonical/显示绑定或队列写权。原榜缺账号的个人心法仅在双SK一致、双读和最新在窗对局区服分数匹配时可用，武器service/repo零读取拒绝、reader强制未知且无队友，旧账号齐全路径兼容。
 
 管理修复 `src/services/jx3/jjc_ranking_snapshot_repair.py` 只接受显式原未知集合和已验证替换行；保留其余冻结行完整BSON、原anchor/header/policy/checked_at，纯聚合重建统计/revision，以真实完成时间和单summary原文CAS发布，支持幂等、未知结果读回及受控回滚。普通读/后台不自动修旧榜，不重选全榜装备，不重算独立峰值；实际操作须先冻结原始榜单并验证BSON备份。新无账号证明发布后，回滚须先CAS恢复数据或保留兼容reader。
 
 个人原榜局部ID明确缺失时保留`game_role_id=None`，不借画像role_id；同样要求双SK、最新在窗对局tuple和双读稳定，普通数字身份证明仍须正ID。旧正ID来源及仅缺key时的合法role_id兼容不变，非法非空/0/bool不可降成缺失。严格新个人proof使用私有schema_version=2和latest_record核验原榜区服分数，head可负；latest_win独立用于投票及武器，负head不进入任何胜局样本。旧v1结构、验证及hash保持，先部署兼容reader后发布v2数据。安装后的真实原行验收发现并覆盖这些边界，见change V3/V4及增量review。
+
+运行源码f85d34a于14:33:57+08发布，双Python各853通过/0skip，5项独立复现基线另列；生产组合525通过/14环境跳过，方案/代码/部署独立对抗闭环。固定1796096420快照经零写prepare、验证备份与单summary CAS由976补至1000/1000，976整行BSON保留。首次写超时后精确读回候选，后续同候选确认0写；四范围flat/14组detail/full-lean/bootstrap/隐私及HTTP/QQ/4worker、15源码配置/402快照元数据/3源比赛守卫通过。未确认装备保持未知、无队友，不重跑全榜。PR #34保持Open，正式规格已同步归档；不确定写入不能按未写处理，须保留reader先读回。
 
 本文件是仓库级项目上下文单一事实源。`AGENTS.md` 与 `CLAUDE.md` 不再重复维护项目说明；涉及仓库事实、架构、约束、验证、文档联动时，统一以本文件为准。
 

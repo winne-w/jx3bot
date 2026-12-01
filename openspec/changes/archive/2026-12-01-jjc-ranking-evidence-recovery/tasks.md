@@ -15,9 +15,9 @@ This execution plan is a living document and must be kept up to date according t
 - [x] 子agent实现纯快照修复构建及测试；管理脚本只读prepare/备份/CAS/回滚。
 - [x] Python3.9/3.13针对与必要扩大回归、隔离Mongo。
 - [x] 独立功能/安全/管理发布对抗review及后续增量闭环。
-- [ ] 生产组合候选、源码allowlist备份发布、HTTP/QQ/4worker验收。
-- [ ] 目标24实际安装只读prepare、备份验读、单summary CAS、公开API复核。
-- [ ] GitHub PR、规范同步及交付归档。
+- [x] 生产组合候选、源码allowlist备份发布、HTTP/QQ/4worker验收。
+- [x] 目标24实际安装只读prepare、备份验读、单summary CAS、公开API复核。
+- [x] GitHub PR #34已创建，验收后同步规格并归档；PR保持Open。
 
 ## Surprises & Discoveries
 
@@ -31,7 +31,7 @@ V4安装预演发现989最新对局为负局，分数2579与原榜匹配，最�
 
 ## Outcomes & Retrospective
 
-尚未实现或发布，验收结果在acceptance.md持续记录。设计review报告在review.md归纳；诊断与生产私有证据放工作区外，不提交真实角色ID或原包。
+f85d34a于2026-12-01 14:33:57+08发布，双版本各853通过、生产525通过/14环境跳过。24人全合同只读prepare后备份CAS补齐至1000/1000，976整行BSON保留；不确定写入先读回确认，同候选重入0写。四范围flat、14组detail、full/lean/bootstrap/隐私与所有守卫验收通过。详情见acceptance.md；PR #34不合并。诊断与生产私有证据放工作区外，不提交真实角色ID或原包。
 
 ## Context and Orientation
 

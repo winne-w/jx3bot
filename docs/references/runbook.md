@@ -6,7 +6,7 @@
 
 deepcopy原冻结成员，仅替换授权未知行并使用纯builder重建全部统计和revision，验证其他成员BSON不变。备份summary/details/peak及SHA256、验读，再以`compare_and_swap_snapshot`对单summary原文CAS；命令超限/来源或metadata漂移停止，不降级guard。未确认写入须读回精确candidate，不盲重放；重复已应用candidate应0写。V2明细同view派生，峰值独立不删。核验contract1/2、bootstrap、flat、各范围、个人无私有身份/队友及配置/原始比赛守卫。
 
-数据rollback使用`rollback_snapshot(applied=实际候选原文, backup=验证备份)`，拒绝覆盖后继版本。新person_id=null个人证明发布后，不可直接恢复旧reader：先确认目标及其他新快照均可读，或保留兼容reader。代码发布自动回滚只能在确认无新格式快照后执行，读不确定时保留新reader并排障。
+数据rollback使用`rollback_snapshot(applied=实际候选原文, backup=验证备份)`，拒绝覆盖后继版本。新person_id=null个人证明发布后，不可直接恢复旧reader：先确认目标及其他新快照均可读，或保留兼容reader。代码发布只有在候选进程尚未启动、确认无新格式数据时可自动恢复旧文件；候选可能启动后保留兼容reader，不能依据一次数据检查直接恢复旧reader，读不确定时保留新reader并排障。
 
 严格个人新证明为schema_version=2：latest_record核验原榜区服分数，允许负局；latest_win仍为首个胜局并关联投票和武器。两者取同一次第二观察，负head不在任何胜局IDs中。不要把胜局分数覆盖为榜单分数，不要删除最新负局来找旧匹配局。旧v1证明原合同不重解释，部署/回滚同样须保留兼容v2 reader。
 
