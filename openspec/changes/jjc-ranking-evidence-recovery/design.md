@@ -1,4 +1,4 @@
-# 排名缺失心法的独立证据恢复方案 V3
+# 排名缺失心法的独立证据恢复方案 V4
 
 用户于2026-12-01明确授权：按三个方向形成方案、子agent对抗review并收敛，随后实现、测试、独立review、生产发布、创建GitHub PR，以及备份后补齐本轮24人。此授权覆盖方案与计划迭代，无需重复确认；不合并PR、不发送QQ消息。公司GitLab评审规范已由用户明确豁免。
 
@@ -23,10 +23,10 @@ TuilanKungfuClient保持拒绝实时发布。仅当role_id/name/server/zone四�
 
 安装后真实只读验收补充：989原榜gameRoleId为空，保存行game_role_id也为空，但role_id由画像借入；V2原始来源仍要求数字局部ID而拒绝。V3只为个人来源允许原榜局部ID缺失，绝不把画像借ID写入原始来源。source_member在game_role_id键明确存在且None/空字符串时规范为None，不回退role_id；非空非法、0、bool继续拒绝；仅该键完全未出现时保留旧role_id数字fallback。无任何ID键的畸形旧输入继续拒绝，旧正ID来源与revision不变。
 
-缺账号或原始局部ID缺失的新来源都要求同一原榜双SK一致，以及最新在窗胜场server/zone/score匹配冻结行和双读不变。domain/service/reader共同支持canonical game_role_id=None，仍无G/identity/队友写权；缺账号武器继续未知且零读取。共享helper可空不放宽normal/local：snapshot repair普通本地分支显式要求原始局部ID为合法正ID，None只能走原榜SK个人来源；identity evidence数字定位门槛不改。原包字段缺失与空字段由.get规范，不转借画像ID。新边界经独立功能/安全方案复核后实施，再执行实际安装验收。
+缺账号或原始局部ID缺失的新来源都要求同一原榜双SK一致，以及最新在窗对局server/zone/score匹配冻结行和双读不变。domain/service/reader共同支持canonical game_role_id=None，仍无G/identity/队友写权；缺账号武器继续未知且零读取。共享helper可空不放宽normal/local：snapshot repair普通本地分支显式要求原始局部ID为合法正ID，None只能走原榜SK个人来源；identity evidence数字定位门槛不改。原包字段缺失与空字段由.get规范，不转借画像ID。新边界经独立功能/安全方案复核后实施，再执行实际安装验收。
 
 缺账号新路径要求同一原榜行两份SK01均存在、一致且合法，tag/rank/score/locator/原行摘要验证通过；账号齐全旧路径仍允许至少一份同源SK01。person_id允许缺失（统一None），非空账号来源互相冲突或非法值仍拒绝。旧非空person_id证据与revision原样兼容。
-个人history在原anchor、赛季14天窗口，以最近最多10胜且至少3票严格多数分类，仍两次完整观察相同、有界大小/时间/请求数、鉴权与限流停机。无账号时额外要求最新在窗history.server/zone/total_mmr精确等于原冻结榜单，并为最近胜场；禁止赋予数字G或current binding。武器读取在person_id缺失时直接unknown(personal_weapon_account_missing)，service跳过且repo直接入口也在任何Mongo读取前早拒，防止None==None匹配。个人心法保留且无队友。person_id存在时原武器精确目标协议不变。reader也复核无账号latest_win的server/zone/score等于冻结榜单，强制equipment_state=unknown且weapon_name/quality/icon全空。
+个人history在原anchor、赛季14天窗口，以最近最多10胜且至少3票严格多数分类，仍两次完整观察相同、有界大小/时间/请求数、鉴权与限流停机。无账号时额外要求最新在窗history.server/zone/total_mmr精确等于原冻结榜单，最新对局可为负局，严格新证明以v2 latest_record单独保存归属见证，latest_win仍关联投票和武器；禁止赋予数字G或current binding。武器读取在person_id缺失时直接unknown(personal_weapon_account_missing)，service跳过且repo直接入口也在任何Mongo读取前早拒，防止None==None匹配。个人心法保留且无队友。person_id存在时原武器精确目标协议不变。reader也复核v2 latest_record的server/zone/score等于冻结榜单及其与胜局的排序，强制无账号equipment_state=unknown且weapon_name/quality/icon全空；旧v1证明原验证不重解释。
 排名在实时失败且无完整性/真实绑定变化时允许原榜独立个人来源：最终本地结果必须落入明确资料不足白名单identity_unresolved/identity_zone_unverified等，不能只看先前upstream gate；identity_ambiguous/identity_conflict/evidence_conflict/扫描不完整/存储异常继续停止。zone_unverified仅触发独立source验证，不能单独作成功证明。原始raw numeric G绝不清空；画像借G不当作原榜权威G，只有raw无数字G且最终失败allowlist时允许提取原冻结member的6字段source_member，从raw provenance验证。不用raw server覆盖旧合法冻结server；账号齐全旧分支保留现有跨服校验和hash。仅该分支结果无identity/display/G，原绑定前后守卫保留。
 
 ## 目标快照补齐协议
@@ -40,3 +40,10 @@ TuilanKungfuClient保持拒绝实时发布。仅当role_id/name/server/zone四�
 ## 测试与review
 
 三路设计对抗：身份/权限，个人来源与兼容，回填/发布/优雅简化；逐条裁决后再编码。实现覆盖别名冲突与真实变更、zone历史/同场矛盾/异G、无账号心法成功且武器读0次、账号冲突/缺SK/双读变化/score不符/预算限流、旧读兼容与不泄露、CAS幂等/漂移/写入未知/回滚。实现完成后独立子agent静态功能与安全review，闭环增量；主agent执行Python3.9/3.13针对及必要广回归、隔离Mongo和生产候选组合，记录真实通过/skip/基线，完成源码allowlist备份发布再创建PR。
+## V4：最新对局见证与胜局投票分离（本节优先于V2/V3胜局head口径）
+
+V3安装只读prepare未修改summary。第989名的最新在窗对局为负局，区服分数恰与原榜匹配；最近10胜均为幽罗引，但最近胜局分数不同。要求最新对局同时为胜局把归属校验与胜局投票混合，造成误拒。
+
+仅严格个人来源分支写私有proof schema_version=2，增加latest_record，保留latest_win含义。strict谓词集中为缺账号、缺原始局部ID或原冻结server与provenance不同；普通同服正账号正ID仍写v1。latest_record必须取第二次已比对完整prefix的prefix[0]，latest_win与武器取同次wins[0]，不能另查head或修改胜局分数。双读同一prefix及武器指纹仍须稳定；纯域校验统一复核两个record完整类型、合法心法/正int比赛ID/有界整数分数、原时间窗口和head原榜区服分数。head胜时必须全record等于latest_win，head负时latest_win必须按(time,id)严格更老且head ID不在全部胜局样本中。latest_win继续绑定投票首条及本人武器包；负局不计票，head心法无须等于胜局多数。最新对局与证明全部进入既有binding revision，不公开head、原始SK/账号及内部证明。
+
+旧proof schema_version=1保留原结构、验证及revision；新v2不能省略head或混用v1字段。双SK、原榜局部ID可空专用边界、身份写权限禁止、预算及窗口、无账号零武器读取/未知与无队友全部保持。必须先部署兼容v2的reader再apply；发布v2数据后回退旧reader须先CAS恢复数据或保留兼容reader。方案先由两路子agent静态对抗收敛，再实现并复评。

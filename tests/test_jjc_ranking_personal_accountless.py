@@ -172,8 +172,8 @@ class AccountlessServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("display_identity_id", result)
         validate_personal_member(result, SCOPE, NOW)
 
-    async def test_head_loss_or_wrong_server_zone_score_does_not_find_an_older_matching_win(self):
-        for field, value in (("won", False), ("server", "other-server"),
+    async def test_wrong_head_server_zone_score_does_not_find_an_older_matching_win(self):
+        for field, value in (("server", "other-server"),
                              ("zone", "other-zone"), ("total_mmr", 2501)):
             rows = history_rows()
             rows.insert(0, dict(rows[0], match_id=100, start_time=19001))

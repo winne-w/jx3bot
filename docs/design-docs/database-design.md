@@ -2,9 +2,11 @@
 
 ## 排名独立证据恢复补充（2026-12-01）
 
-不新增集合、索引或配置。`ranking_identity_evidence.classification_only=true` 仅描述本轮独立读取，不授予canonical绑定或队列写权限；历史大区候选的所有G仍参与唯一性约束。个人provenance的`person_id`可为null，仅缺账号新路径要求原榜双SK一致、最新在窗胜场server/zone/score匹配，个人武器包强制unknown且不读取装备；旧非空账号合同和revision不变。
+不新增集合、索引或配置。`ranking_identity_evidence.classification_only=true` 仅描述本轮独立读取，不授予canonical绑定或队列写权限；历史大区候选的所有G仍参与唯一性约束。个人provenance的`person_id`可为null，缺账号新路径要求原榜双SK一致、最新在窗对局server/zone/score匹配，个人武器包强制unknown且不读取装备；旧非空账号合同和revision不变。
 
-个人原始来源局部ID允许null，仅表示原榜缺失，不转借画像ID；缺局部ID也强制双SK和最新胜场tuple。普通local证明和其管理replacement仍显式要求原始数字局部ID。非空非法ID不规范为null，旧正ID证据结构/hash保持。
+个人原始来源局部ID允许null，仅表示原榜缺失，不转借画像ID；缺局部ID也强制双SK和最新对局tuple。普通local证明和其管理replacement仍显式要求原始数字局部ID。非空非法ID不规范为null，旧正ID证据结构/hash保持。
+
+新严格个人证明使用私有schema_version=2，精确增加latest_record，与同次完整双读的latest_win分离。head胜时等于latest_win，head负时按(time,id)更新且ID不在胜局数组，只见证原榜归属而不投票；最新胜局仍用于心法取样和本人武器。v1旧结构、校验及revision保持。整份proof进入绑定与成员revision，latest_record不公开；先部署兼容reader后发布数据，新数据存在时不可直接撤回旧reader。
 
 显式管理修复以原始summary及原榜BSON/摘要为输入，只替换授权原未知成员，保留其他成员完整BSON和原锚点，使用原有单summary作为V2唯一发布点；details/flat由同view派生，独立峰值不改。新member/view revision隔离旧派生缓存。原文CAS使用有序objectToArray equality及数字BSON类型约束，拒绝metadata/类型漂移，备份/幂等/未知结果精确读回/回滚均要求同版本原文。不改变普通publish_equipment_snapshot或既有画像CAS合同。
 

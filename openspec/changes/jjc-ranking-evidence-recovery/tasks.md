@@ -21,6 +21,8 @@ This execution plan is a living document and must be kept up to date according t
 
 ## Surprises & Discoveries
 
+V4安装预演发现989最新对局为负局，分数2579与原榜匹配，最新胜局2590。拆开私有v2 latest_record归属与latest_win投票/武器，v1保持兼容。两路设计静态对抗先审，集中strict谓词与head纯验证，新增负head成功/坏head拒绝/双读/reader篡改/实际builder和公开隐私测试后复评；主agent仍执行双版本、生产组合与安装验收。
+
 生产目标为local_win_v2，details/peaks均0；V2明细由冻结view派生，峰值独立，不能为心法修复无故清理。build_frozen_view重选全榜当前装备，不适合历史修复；query_now_outcome会注册/领取/发布，也不能用于只读prepare。source原包含同一行双SK01，但两名账号字段为空。旧SK与新SK的两例历史读取相同不代表全部SK可互换。
 
 ## Decision Log

@@ -7,7 +7,8 @@ import time
 
 from src.domain.kungfu_catalog import KUNGFU_BY_ID
 from src.domain.jjc_personal_history import (SOURCE, PACKET_SOURCE, digest, positive, finite_time,
-    valid_scope, source_member, validate_provenance, validate_personal_member)
+    valid_scope, source_member, validate_provenance, validate_personal_member,
+    requires_personal_head, validate_personal_head)
 from src.infra.tuilan_ranking_evidence_client import ranking_retry_after_seconds
 
 
@@ -221,12 +222,8 @@ class RankingPersonalHistoryService:
                     raise ValueError(stop_reason)
                 check()
                 prefix, wins = self._prefix(raw, scope, anchor)
-                if (provenance["person_id"] is None or original["game_role_id"] is None
-                        or original["server"] != provenance["locator"]["server"]):
-                    head = prefix[0]
-                    if (head["server"] != original["server"] or head["zone"] != original["zone"]
-                            or head["total_mmr"] != original["score"] or head != wins[0]):
-                        raise ValueError("personal_historical_server_unverified")
+                if requires_personal_head(original, provenance):
+                    validate_personal_head(prefix[0], wins[0], original, scope, anchor)
                 latest = wins[0]
                 check()
                 if provenance["person_id"] is None:
@@ -269,6 +266,8 @@ class RankingPersonalHistoryService:
                     "source_member": deepcopy(original), "observed_from": started, "observed_to": finished,
                     "evaluated_at": finished, "fingerprint": second["fingerprint"], "latest_win": deepcopy(wins[0]),
                     "packet_digest": digest(weapon["packet"])}
+                if requires_personal_head(original, provenance):
+                    proof.update(schema_version=2, latest_record=deepcopy(second["prefix"][0]))
                 evidence = {"algorithm": "personal_recent_wins_v1", "algorithm_version": 1,
                     "scope": deepcopy(scope), "window_start": max(scope["season_start"], anchor - 14 * 86400),
                     "window_end": anchor, "match_ids": [row["match_id"] for row in wins],

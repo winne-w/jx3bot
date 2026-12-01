@@ -9,3 +9,5 @@
 主agent双Python各808+22=830测试通过、0 skip，含真实本地Mongo。5项未改基线断言在09874a5独立双版本复现（1项存储依赖边界、4项旧stats_repo预期），单列不通过，未改业务以绕过断言。生产组合、实际部署及apply验收另记acceptance；外部报告在2026-12-01-evidence-recovery-delivery/code-{functional,security}-r1.md。prepare/apply已获独立安全静态复核，发布脚本专项复核中。
 
 V3真实安装只读验收发现第989名原榜gameRoleId为空、画像借role_id，使原provenance要求正ID而拒绝；当时23人已验证，目标summary未写。两路增量方案与代码review确认：个人原始None不转借画像、缺ID双SK及service/reader同强head，normal/local明确正ID，非法0/bool/非空仍拒绝，旧正ID来源兼容。各815主套件+22恢复独立进程+1补充pure-builder测试通过（合计838，0 skip）；5项原基线保留。实际发布脚本专项review补闭环启动后reader回滚TOCTOU、原包tag/1000全tuple、apply前源码配置guard，当前已审范围无剩余阻断。未将任何静态review冒充生产补数通过。
+
+V4方案先经两路实际文本对抗通过，采用集中strict谓词和同源latest_record/latest_win分离。两位非作者功能/安全reviewer完整复核两runtime增量、15项独立编写的新测试、旧accountless错误负局断言调整、版本/窗口/类型/排序/全部winIDs排除、旧v1兼容、武器首胜/零账号读取和公开隐私及revision影响链，无剩余本次引入阻断。外部design-v4-{functional,security}.md及code-v4-{functional,security}.md记录冻结SHA与静态限制。主agent双版本各853项实际通过/0skip，5项原基线继续单列；静态结论不冒充生产补数。

@@ -123,6 +123,36 @@ def is_personal_history_member(member):
         and member["local_win_packet"].get("source") == PACKET_SOURCE)
 
 
+def requires_personal_head(original, provenance):
+    return (provenance["person_id"] is None or original["game_role_id"] is None
+            or original["server"] != provenance["locator"]["server"])
+
+
+def validate_personal_head(head, latest, original, scope, anchor):
+    """Separate the original-row locator witness from the winning vote head."""
+    start = max(scope["season_start"], anchor - 14 * 86400)
+    for record in (head, latest):
+        if (not isinstance(record, dict) or set(record) != {"match_id", "match_time", "kungfu_id",
+                "server", "zone", "total_mmr", "won"}
+                or type(record["match_id"]) is not int or positive(record["match_id"]) is None
+                or type(record["kungfu_id"]) is not int or record["kungfu_id"] not in KUNGFU_BY_ID
+                or type(record["won"]) is not bool or not finite_time(record["match_time"])
+                or not start <= record["match_time"] <= anchor
+                or not all(_text(record[k]) for k in ("server", "zone"))
+                or type(record["total_mmr"]) is not int or not 0 <= record["total_mmr"] <= 1000000):
+            raise ValueError("personal_historical_server_unverified")
+    if (latest["won"] is not True or head["server"] != original["server"]
+            or head["zone"] != original["zone"] or head["total_mmr"] != original["score"]):
+        raise ValueError("personal_historical_server_unverified")
+    if head["won"]:
+        valid = head == latest
+    else:
+        valid = (head["match_id"] != latest["match_id"]
+                 and (latest["match_time"], latest["match_id"]) < (head["match_time"], head["match_id"]))
+    if not valid:
+        raise ValueError("personal_historical_server_unverified")
+
+
 def validate_personal_member(member, scope, completed_at):
     """Validate a frozen personal result and its exact self-only packet; raise."""
     if not is_personal_history_member(member) or not valid_scope(scope) or not finite_time(completed_at):
@@ -142,10 +172,14 @@ def validate_personal_member(member, scope, completed_at):
             raise ValueError("personal_identity_authority_forbidden")
     proof, evidence, packet = (member.get(k) for k in
         ("ranking_personal_history_evidence", "kungfu_history_evidence", "local_win_packet"))
-    if (not isinstance(proof, dict) or set(proof) != {"schema_version", "source", "read_only", "scope",
+    version = proof.get("schema_version") if isinstance(proof, dict) else None
+    proof_keys = {"schema_version", "source", "read_only", "scope",
             "anchor", "provenance", "source_member", "observed_from", "observed_to", "evaluated_at",
-            "fingerprint", "latest_win", "packet_digest"} or type(proof["schema_version"]) is not int
-            or proof["schema_version"] != 1 or proof["source"] != SOURCE or proof["read_only"] is not True
+            "fingerprint", "latest_win", "packet_digest"}
+    if version == 2:
+        proof_keys.add("latest_record")
+    if (not isinstance(proof, dict) or type(version) is not int or version not in (1, 2)
+            or set(proof) != proof_keys or proof["source"] != SOURCE or proof["read_only"] is not True
             or not same_scope(proof["scope"], scope) or proof["source_member"] != source_member(member)):
         raise ValueError("invalid_personal_proof")
     validate_provenance(proof["provenance"])
@@ -168,8 +202,9 @@ def validate_personal_member(member, scope, completed_at):
             or latest["total_mmr"] < 0):
         raise ValueError("invalid_personal_latest_win")
     accountless = provenance["person_id"] is None
-    if ((accountless or original["game_role_id"] is None
-            or original["server"] != provenance["locator"]["server"])
+    if version == 2:
+        validate_personal_head(proof["latest_record"], latest, original, scope, times[0])
+    elif (requires_personal_head(original, provenance)
             and (latest["server"] != original["server"] or latest["zone"] != original["zone"]
                  or latest["total_mmr"] != original["score"])):
         raise ValueError("personal_historical_server_unverified")
@@ -189,6 +224,8 @@ def validate_personal_member(member, scope, completed_at):
             or len(set(ids)) != n or ids[0] != latest["match_id"]
             or evidence.get("observed_at") != latest["match_time"]
             or not evidence["window_start"] <= latest["match_time"] <= times[0]):
+        raise ValueError("invalid_personal_samples")
+    if version == 2 and proof["latest_record"]["won"] is False and proof["latest_record"]["match_id"] in ids:
         raise ValueError("invalid_personal_samples")
     packet_keys = {"source", "match_id", "match_time", "self_kungfu_id", "self_icon_id", "team_ready",
         "teammates", "equipment_state", "weapon_name", "weapon_quality", "weapon_icon", "missing_reasons"}
