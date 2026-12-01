@@ -11,10 +11,10 @@
 - [x] core子agent先写来源/双读/唯一本人武器/权限边界测试，再实现domain/service/窄repo；23项专属用例双版本通过，隔离Mongo三项通过。
 - [x] consumer子agent先写混合view/隐私/兼容/统计/前端测试，再实现冻结读与两入口展示；17项新用例及相关171项双版本通过，5项Mongo用例在该命令未配置时跳过。
 - [x] root整合ranking入口及装配，验证有效既有结果优先、完整性失败/暂停不能被新来源掩盖；13项集成测试含真实personal服务到冻结统计链，已通过。
-- [ ] 作者Python3.9/3.13相关模块及真实Node、隔离Mongo、生产解释器固定archive组合验证。
-- [ ] 未参与实现的功能/安全子agent按项目约束静态review，闭环全部finding及覆盖；用户明确授权本轮跳过不可达GitLab规范拉取。
-- [ ] 精确allowlist发布；真实安装8人与旧25、源/旧榜/配置、HTTP/QQ/4worker核验。
-- [ ] 更新正式规格/技术验收/发布撤销记录，归档并提交后续PR，保持打开不合并。
+- [x] 作者Python3.9/3.13相关模块及真实Node、隔离Mongo、生产解释器固定archive组合验证。
+- [x] 未参与实现的功能/安全子agent按项目约束静态review，闭环全部finding及覆盖；用户明确授权本轮跳过不可达GitLab规范拉取。
+- [x] 精确allowlist发布；真实安装8人与旧25、源/旧榜/配置、HTTP/QQ/4worker核验。
+- [x] 更新正式规格/技术验收/发布撤销记录，归档并提交后续PR，保持打开不合并。
 
 ## Surprises & Discoveries
 
@@ -28,7 +28,7 @@
 
 ## Outcomes & Retrospective
 
-执行中。只读证据不冒充业务实现、生产已发布或用户人工验收；作者执行、独立静态与技术验收分别记录。
+业务58e27a2已于2026-11-30 23:26+08发布，安装后8人与旧25及HTTP/QQ/4worker核验通过，PR #30已创建并保持打开。双Python各762通过，生产解释器303通过/11环境跳过，5项旧基线失败单列。独立核心/消费者/安全静态review已闭环；用户覆盖GitLab规范拉取要求，不声明最新Harness/CLEAR或人工业务验收。
 
 ## Context and Orientation
 
@@ -45,3 +45,7 @@ core拥有新增src/domain/jjc_personal_history.py、src/services/jx3/jjc_rankin
 ## Validation and Acceptance
 
 来源SK/账号字段冲突、namespace误混、逐局token、未来/跨季、坏前缀、双读变化、预算/取消/401403429、同账号多个候选、错mmr字段、最新武器不足不退旧局、snapshot变动必须按合同失败。混normal+personal不影响normal当前绑定；个人无G/display也保留self武器，队友始终空；V1V2/bootstrap/omit/conditional/退役/导出、隐私、旧revision一致。最终只对实际安装结果声称上线，原榜快照及主表不重建。
+
+## 最终交付
+
+[PR #30](https://github.com/winne-w/jx3bot/pull/30)保持打开。正式规格已同步，技术验收与发布撤销见acceptance.md和deployment.md。没有重算旧榜、强绑身份或发送群消息。

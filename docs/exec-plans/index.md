@@ -8,8 +8,6 @@
 
 ## Active OpenSpec
 
-- `../../openspec/changes/jjc-ranking-personal-history-self-only/tasks.md`: 已批准原榜SK01本人history分类及仅本人武器，隐藏队友；实现、测试、独立review、上线与后续PR跟踪。
-
 - `../../openspec/changes/jjc-ranking-payload-performance/tasks.md`: 已授权的排名bootstrap/条件轮询/有界缓存优化，测试review及补丁发布跟踪。
 
 - `../../openspec/changes/remove-kungfu-jx3api-fallback/tasks.md`: 移除推栏失败后的JX3API心法兜底；实现及验证记录见change。
@@ -19,6 +17,8 @@
 - `../../openspec/changes/jjc-role-identity-recovery/tasks.md`: 角色查询 ID 最小修复的 TDD 操作计划；用户已批准，子agent开发/独立review闭环中，发布与线上验收待门禁通过。唯一计划位于 change，不在 active 下另建副本。
 
 ## Completed
+
+- `../../openspec/changes/archive/2026-12-01-jjc-ranking-personal-history-self-only/tasks.md`: 原榜本人历史独立分类与本人武器、隐藏队友；58e27a2已上线，双版本762、生产303通过/11环境跳过及独立review闭环；原8人3橙5紫、旧25/旧榜/配置守卫保持，PR #30打开。
 
 - `../../openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/tasks.md`: 部分对局按目标本人有效记录统计心法，1e6bc57已发布；双版本550、生产239含3Node skip、独立review和实际威龙10胜10票验证通过。保留原始/旧榜，v2 reader回退兼容；PR28已被外部合并，本轮另提后续PR，执行者不合并。
 
