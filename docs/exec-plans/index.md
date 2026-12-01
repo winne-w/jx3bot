@@ -20,7 +20,7 @@
 
 ## Completed
 
-- `../../openspec/changes/archive/2026-12-01-jjc-ranking-semantic-identity-guard/tasks.md`: 画像观察时间身份误判及排名专用缓存复用，dac51a2于12月1日11:34+08上线；双Python各666通过、生产427通过/11环境跳过，独立对抗review闭环，HTTP/QQ/4worker与旧榜守卫通过；PR #32打开，不重算711旧榜。
+- `../../openspec/changes/archive/2026-12-01-jjc-ranking-semantic-identity-guard/tasks.md`: 画像观察时间身份误判及排名专用缓存复用，dac51a2于12月1日11:34+08上线；双Python各666通过、生产427通过/11环境跳过，独立对抗review闭环，HTTP/QQ/4worker与旧榜守卫通过；业务PR #32已由外部合并，归档文档另提后续PR；不重算711旧榜。
 
 - `../../openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/tasks.md`: 部分对局按目标本人有效记录统计心法，1e6bc57已发布；双版本550、生产239含3Node skip、独立review和实际威龙10胜10票验证通过。保留原始/旧榜，v2 reader回退兼容；PR28已被外部合并，本轮另提后续PR，执行者不合并。
 

@@ -15,7 +15,7 @@ This execution plan is a living document and must be kept up to date according t
 - [x] Python3.9/3.13定向/扩大回归、1000人回放及隔离Mongo，失败修复后重审。
 - [x] 生产基线+精确补丁组合验证、配置/旧榜守卫和只读候选验收。
 - [x] 精确allowlist发布、HTTP/QQ/4worker健康验收。
-- [x] 规格合并、归档与创建PR #32，保持打开。
+- [x] 规格合并、归档与创建业务PR #32（已由外部合并），归档文档单独提交后续PR。
 
 ## Surprises & Discoveries
 
@@ -27,7 +27,7 @@ V1混淆身份与观察时间，且没有完整说明初始binding、cache=0、s
 
 ## Outcomes & Retrospective
 
-业务3f18578和测试fixture dac51a2完成，dac51a2已于2026-12-01 11:34+08上线三文件精确补丁。两Python各666通过，生产组合427通过/11环境跳过；独立三路review及增量R2/R3闭环，安装后10个真实只读cache探针、HTTP/QQ/4worker与旧711榜/原始对局/配置守卫通过。[PR #32](https://github.com/winne-w/jx3bot/pull/32)已创建，技术验收后合并正式规格并归档，保持PR打开不自动合并。没有重算旧榜或新增上游并发。
+业务3f18578和测试fixture dac51a2完成，dac51a2已于2026-12-01 11:34+08上线三文件精确补丁。两Python各666通过，生产组合427通过/11环境跳过；独立三路review及增量R2/R3闭环，安装后10个真实只读cache探针、HTTP/QQ/4worker与旧711榜/原始对局/配置守卫通过。[PR #32](https://github.com/winne-w/jx3bot/pull/32)已创建并由外部合并，技术验收后合并正式规格并归档，归档文档单独提交后续PR；本会话不执行合并。没有重算旧榜或新增上游并发。
 
 ## Context and Orientation
 
