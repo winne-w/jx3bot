@@ -196,7 +196,7 @@ JJC 大橙武以 `weapon_quality == 5`（接受字符串或整数）且武器名
 
 ### JJC 排名身份验证与本地心法兜底
 
-迭代`jjc-ranking-semantic-identity-guard`修复新默认统计把画像观察时间更新误判为身份变化：初始小身份绑定、两个来源与既有严格保护真假保持，普通观察时间值不参加身份相等；不要求普通查询具备strict标记。允许缓存的缺失者在锁前/锁内有界重读同身份、核对冻结scope后复用合法缓存，取得方式仍为cache，不新增队列代次或拼接其他代展示包；关闭缓存和通用query_now保持强制查询语义。既有发布/恢复CAS、同步授权、personal无队友与旧快照不变。实现和验证状态见该change，尚未发布；不承诺272人全部恢复或固定耗时。
+迭代`jjc-ranking-semantic-identity-guard`修复新默认统计把画像观察时间更新误判为身份变化：初始小身份绑定、两个来源与既有严格保护真假保持，普通观察时间值不参加身份相等；不要求普通查询具备strict标记。允许缓存的缺失者在锁前/锁内有界重读同身份、核对冻结scope后复用合法缓存，取得方式仍为cache，不新增队列代次或拼接其他代展示包；关闭缓存和通用query_now保持强制查询语义。既有发布/恢复CAS、同步授权、personal无队友与旧快照不变。业务3f18578/测试dac51a2于2026-12-01 11:34+08按三源补丁上线；双Python各666通过（644+22独立进程，单列1条已复现存量架构断言）、生产427通过/11环境跳过，三路独立对抗review闭环。安装后10个真实只读cache探针零外呼，HTTP/QQ/4worker、11源码/配置守卫、旧711榜及原始对局核对通过。归档`openspec/changes/archive/2026-12-01-jjc-ranking-semantic-identity-guard/`，业务PR #32已由外部合并；归档文档另提后续PR，本会话不执行合并。下一次新默认统计生效，旧711不重算；不承诺272人全部恢复或固定耗时。
 
 当前迭代 `jjc-ranking-personal-history-self-only` 处理剩余8人的个人展示。原榜同一行的 `personInfo.gameGlobalRoleId` / `globalId` 是 SK01 本人历史来源；不送入数字身份解析器。既有合法心法结果优先，只有两个身份/本地兜底开关均开启且原路径合法未知时，才进行独立本人 history 双读。`personal_history` 为独立第五态，缓存覆盖率仍只计 fresh/stale，分类覆盖率包含本人历史。新成员私有 `ranking_personal_history_evidence` 绑定原榜、scope/anchor、两次观察与本人 packet；不授权数字G、当前display绑定、权威缓存或队列写入。packet 为 `personal_history_v1`，只展示本人心法与最新胜场武器，队友固定为空，不因队友隐藏使全榜装备无效；个人武器缺失不回退旧局。normal成员保持原绑定及队友行为，V1/V2公开输出共用嵌套白名单，GET不外呼、不重写旧榜。运行预算、字段及撤销规则见 database-design/runbook 与 change；当前代码验证中，尚未部署。
 
