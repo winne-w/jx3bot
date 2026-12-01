@@ -1,6 +1,6 @@
 # 技术验收记录
 
-业务提交58e27a244e7afba8ff212c012181ed99c7b1cc7e于2026-11-30 23:26:18+08发布；技术核验及归档在12月1日完成。[PR #30](https://github.com/winne-w/jx3bot/pull/30)打开，不自动合并。
+业务提交58e27a244e7afba8ff212c012181ed99c7b1cc7e于2026-11-30 23:26:18+08发布；技术核验及归档在12月1日完成。业务[PR #30](https://github.com/winne-w/jx3bot/pull/30)已由外部合并到main 024c1e7，本会话未执行合并。归档文档另提后续PR，执行者不自动合并。
 
 安装后使用实际安装模块，回放先前已取证的官方history（每人两次size50）并只读真实Mongo详情/本人快照：8人均最近10胜10票、schema通过、无numericG/current display绑定、队友空；旧summary摘要前后不变。该检查不外呼、不创建或重算旧快照。
 

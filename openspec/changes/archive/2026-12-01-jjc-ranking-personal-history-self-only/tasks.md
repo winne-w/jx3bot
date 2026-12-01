@@ -28,7 +28,7 @@
 
 ## Outcomes & Retrospective
 
-业务58e27a2已于2026-11-30 23:26+08发布，安装后8人与旧25及HTTP/QQ/4worker核验通过，PR #30已创建并保持打开。双Python各762通过，生产解释器303通过/11环境跳过，5项旧基线失败单列。独立核心/消费者/安全静态review已闭环；用户覆盖GitLab规范拉取要求，不声明最新Harness/CLEAR或人工业务验收。
+业务58e27a2已于2026-11-30 23:26+08发布，安装后8人与旧25及HTTP/QQ/4worker核验通过，业务PR #30已由外部合并；归档文档另提后续PR，执行者不合并。双Python各762通过，生产解释器303通过/11环境跳过，5项旧基线失败单列。独立核心/消费者/安全静态review已闭环；用户覆盖GitLab规范拉取要求，不声明最新Harness/CLEAR或人工业务验收。
 
 ## Context and Orientation
 
@@ -48,4 +48,4 @@ core拥有新增src/domain/jjc_personal_history.py、src/services/jx3/jjc_rankin
 
 ## 最终交付
 
-[PR #30](https://github.com/winne-w/jx3bot/pull/30)保持打开。正式规格已同步，技术验收与发布撤销见acceptance.md和deployment.md。没有重算旧榜、强绑身份或发送群消息。
+业务[PR #30](https://github.com/winne-w/jx3bot/pull/30)已由外部合并，后续归档文档另提PR，执行者不合并。正式规格已同步，技术验收与发布撤销见acceptance.md和deployment.md。没有重算旧榜、强绑身份或发送群消息。

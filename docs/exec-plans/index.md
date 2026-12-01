@@ -18,7 +18,7 @@
 
 ## Completed
 
-- `../../openspec/changes/archive/2026-12-01-jjc-ranking-personal-history-self-only/tasks.md`: 原榜本人历史独立分类与本人武器、隐藏队友；58e27a2已上线，双版本762、生产303通过/11环境跳过及独立review闭环；原8人3橙5紫、旧25/旧榜/配置守卫保持，PR #30打开。
+- `../../openspec/changes/archive/2026-12-01-jjc-ranking-personal-history-self-only/tasks.md`: 原榜本人历史独立分类与本人武器、隐藏队友；58e27a2已上线，双版本762、生产303通过/11环境跳过及独立review闭环；原8人3橙5紫、旧25/旧榜/配置守卫保持，PR #30已由外部合并，归档文档另提后续PR，执行者不合并。
 
 - `../../openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/tasks.md`: 部分对局按目标本人有效记录统计心法，1e6bc57已发布；双版本550、生产239含3Node skip、独立review和实际威龙10胜10票验证通过。保留原始/旧榜，v2 reader回退兼容；PR28已被外部合并，本轮另提后续PR，执行者不合并。
 

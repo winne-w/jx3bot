@@ -8,4 +8,4 @@
 
 另一条人工行为撤销路径是关闭两个身份/本地兜底开关并重启，仍保留personal和v1/v2 reader及全部已有快照；不得删除字段伪造旧统计。任何再次撤销先核对当前安装hash与私有备份，若发现外部变更停止并单独协调，避免覆盖后续发布。原始对局、画像、缓存、队列、水位和旧结算榜均不做清理或重建。未发送QQ/群测试消息。
 
-技术验收见acceptance.md，PR为https://github.com/winne-w/jx3bot/pull/30，保持打开。
+技术验收见acceptance.md；业务PR https://github.com/winne-w/jx3bot/pull/30 已由外部合并。main 024c1e7与已发布58e27a2业务树一致，后续归档文档另提PR，执行者不合并。
