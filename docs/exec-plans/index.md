@@ -8,8 +8,6 @@
 
 ## Active OpenSpec
 
-- `../../openspec/changes/jjc-ranking-semantic-identity-guard/tasks.md`: 排名身份观察时间误判与排名专用缓存复用；三路方案复核完成，编码、测试、独立对抗review及生产发布按授权推进。
-
 - `../../openspec/changes/jjc-ranking-personal-history-self-only/tasks.md`: 已批准原榜SK01本人history分类及仅本人武器，隐藏队友；实现、测试、独立review、上线与后续PR跟踪。
 
 - `../../openspec/changes/jjc-ranking-payload-performance/tasks.md`: 已授权的排名bootstrap/条件轮询/有界缓存优化，测试review及补丁发布跟踪。
@@ -21,6 +19,8 @@
 - `../../openspec/changes/jjc-role-identity-recovery/tasks.md`: 角色查询 ID 最小修复的 TDD 操作计划；用户已批准，子agent开发/独立review闭环中，发布与线上验收待门禁通过。唯一计划位于 change，不在 active 下另建副本。
 
 ## Completed
+
+- `../../openspec/changes/archive/2026-12-01-jjc-ranking-semantic-identity-guard/tasks.md`: 画像观察时间身份误判及排名专用缓存复用，dac51a2于12月1日11:34+08上线；双Python各666通过、生产427通过/11环境跳过，独立对抗review闭环，HTTP/QQ/4worker与旧榜守卫通过；PR #32打开，不重算711旧榜。
 
 - `../../openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/tasks.md`: 部分对局按目标本人有效记录统计心法，1e6bc57已发布；双版本550、生产239含3Node skip、独立review和实际威龙10胜10票验证通过。保留原始/旧榜，v2 reader回退兼容；PR28已被外部合并，本轮另提后续PR，执行者不合并。
 

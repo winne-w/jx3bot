@@ -24,4 +24,4 @@ Python3.9.25、3.13.2各644+22=666项通过，无skip；包含1000人真实编�
 
 可按本次私有release manifest恢复三个before-image、重启并核对健康，配置及已上线personal/v1/v2 reader保持。无需迁移、清库、删除快照或重建队列。生产证据为workspace私有诊断目录的deployment.json、production-combination.json、production-verification.json及两版tests结果；不提交私有配置、原始用户包或凭据。
 
-PR创建与归档状态在最终交付时补记，不自动合并。
+[PR #32](https://github.com/winne-w/jx3bot/pull/32)已创建并保持打开，不自动合并。已生效delta合并正式jjc-ranking规格，技术验收归档至2026-12-01-jjc-ranking-semantic-identity-guard；后续提交仅文档归档，三个已测已发布业务文件保持相同hash。
