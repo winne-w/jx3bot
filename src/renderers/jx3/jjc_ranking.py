@@ -77,12 +77,15 @@ def _coverage_label(rank_data: dict[str, Any]) -> str:
         label += f" · 缓存覆盖 {percent(cache.get('coverage'))}"
         if cache.get("local_history", 0):
             label += f" · 本地历史推断 {cache['local_history']}"
+        if cache.get("personal_history", 0):
+            label += f" · 个人战绩推断 {cache['personal_history']}"
+        if cache.get("local_history", 0) or cache.get("personal_history", 0):
             observed_times = []
             for lane in ("healer", "dps", "tank"):
                 for members in ((rank_data.get(lane) or {}).get("members") or {}).values():
                     for member in members:
                         observed = (member.get("kungfu_history_evidence") or {}).get("observed_at")
-                        if (member.get("kungfu_freshness") == "local_history"
+                        if (member.get("kungfu_freshness") in ("local_history", "personal_history")
                                 and type(observed) in (int, float) and math.isfinite(observed) and observed > 0):
                             observed_times.append(observed)
             if observed_times:

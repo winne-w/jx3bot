@@ -163,12 +163,16 @@ from src.storage.mongo_repos.jjc_ranking_history_repo import JjcRankingHistoryRe
 from src.services.jx3.jjc_ranking_identity_evidence import RankingIdentityEvidenceService
 from src.services.jx3.jjc_ranking_local_kungfu import JjcRankingLocalKungfuService
 from src.infra.tuilan_ranking_evidence_client import TuilanRankingEvidenceClient
+from src.storage.mongo_repos.jjc_ranking_personal_history_repo import JjcRankingPersonalHistoryRepo
+from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
 
 jjc_ranking_history_repo = JjcRankingHistoryRepo()
 jjc_ranking_evidence_client = TuilanRankingEvidenceClient()
 jjc_ranking_identity_evidence_service = RankingIdentityEvidenceService(
     jjc_ranking_history_repo, request=jjc_ranking_evidence_client.request)
 jjc_ranking_local_kungfu_service = JjcRankingLocalKungfuService(jjc_ranking_history_repo)
+jjc_ranking_personal_history_service = RankingPersonalHistoryService(
+    JjcRankingPersonalHistoryRepo(), request=jjc_ranking_evidence_client.request)
 
 jjc_ranking_service = JjcRankingService(
     equipment_service=jjc_ranking_equipment_service,
@@ -193,6 +197,7 @@ jjc_ranking_service = JjcRankingService(
     kungfu_query_service=jjc_kungfu_refresh_service,
     identity_evidence_service=jjc_ranking_identity_evidence_service,
     local_kungfu_service=jjc_ranking_local_kungfu_service,
+    personal_history_service=jjc_ranking_personal_history_service,
     kungfu_policy=policy_from_config,
     kungfu_tank_list=KUNGFU_TANK_LIST,
 )

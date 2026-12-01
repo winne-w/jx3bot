@@ -2034,17 +2034,20 @@
         }
         function renderLocalEquipmentDisplay(member) {
             const packet = member.local_win_packet || {}, icons = [];
+            const personal = packet.source === "personal_history_v1";
             const known = packet.equipment_state !== "unknown";
             const legendary = packet.equipment_state === "legendary" ? " is-legendary" : "";
             if (known && packet.weapon_icon) icons.push(`<img class="detail-weapon${legendary}" src="${escapeHtml(packet.weapon_icon)}" alt="weapon" title="${escapeHtml(packet.weapon_name || "武器")}">`);
             const selfId = packet.self_icon_id || packet.self_kungfu_id || resolveKungfuIconId(member);
             if (selfId) icons.push(`<img class="detail-kungfu${legendary}" src="https://img.jx3box.com/image/xf/${escapeHtml(selfId)}.png" alt="kungfu">`);
-            for (const mate of packet.teammates || []) {
+            for (const mate of personal ? [] : packet.teammates || []) {
                 const id = mate.icon_id || (Object.values(kungfuIconIdByName).includes(String(mate.kungfu_id)) ? mate.kungfu_id : null);
                 const picture = id ? `<img class="detail-kungfu" src="https://img.jx3box.com/image/xf/${escapeHtml(id)}.png" alt="teammate">` : `<span class="detail-kungfu" title="未知心法">?</span>`;
                 icons.push(`<span class="detail-kungfu-wrap" data-tooltip="${escapeHtml(mate.role_name || "未知")}">${picture}</span>`);
             }
-            let note = packet.match_time ? `最近胜场配置 · 比赛 ${formatTime(packet.match_time)} · 本地已同步` : "最近胜场配置：暂无本地胜场记录";
+            let note = personal
+                ? (packet.match_time ? `个人战绩最近胜场配置 · 比赛 ${formatTime(packet.match_time)} · 队友未展示` : "个人战绩最近胜场配置 · 队友未展示")
+                : (packet.match_time ? `最近胜场配置 · 比赛 ${formatTime(packet.match_time)} · 本地已同步` : "最近胜场配置：暂无本地胜场记录");
             if (packet.equipment_state === "unknown") note += " · 装备未知";
             if (["binding_invalid", "data_inconsistent"].includes(member.equipment_status)) note = "最近胜场配置：资料待核实";
             return `<span class="detail-kungfu-row">${icons.join("")}</span><span class="ranking-display-note muted">${escapeHtml(note)}</span>`;
@@ -2657,6 +2660,13 @@
         // BEGIN RANKING DISPLAY HELPERS
         function applyRankingDisplay(member, item) {
             const shown = JSON.parse(JSON.stringify(member));
+            if (member.local_win_packet?.source === "personal_history_v1") {
+                const packet = member.local_win_packet, known = ["legendary", "purple"].includes(packet.equipment_state);
+                return Object.assign(shown, {weapon_icon: known ? packet.weapon_icon : null,
+                    weapon_name: known ? packet.weapon_name : null, weapon_quality: known ? packet.weapon_quality : null,
+                    weapon_checked: known, self_kungfu_id: packet.self_kungfu_id || null,
+                    teammates: [], teammates_checked: false});
+            }
             const clear = () => Object.assign(shown, {weapon_icon: null, weapon_name: null,
                 weapon_quality: null, weapon_checked: false, teammates: [], teammates_checked: false,
                 self_kungfu_id: null});
@@ -2772,7 +2782,7 @@
         }
 
         function renderRankingDisplay(member, item) {
-            const historyNote = member.kungfu_freshness === "local_history" ? renderKungfuHistoryLabel(member) : "";
+            const historyNote = ["local_history", "personal_history"].includes(member.kungfu_freshness) ? renderKungfuHistoryLabel(member) : "";
             if (member.equipment_source === "local_win_v2" || member.local_win_packet) {
                 return renderLocalEquipmentDisplay(member) + (historyNote ? `<span class="ranking-display-note muted">${escapeHtml(historyNote)}</span>` : "");
             }
@@ -3021,6 +3031,7 @@
             text += ` · 未知 ${Number(cache.unknown || 0)}`;
             if (stats.kungfu_cache) text += ` · 缓存覆盖 ${percent(cache.coverage)}`;
             if (Number(cache.local_history) > 0) text += ` · 本地推断 ${Number(cache.local_history)}`;
+            if (Number(cache.personal_history) > 0) text += ` · 个人战绩推断 ${Number(cache.personal_history)}`;
             if (stats.equipment_source === "local_win_v2") {
                 const metrics = stats.source_equipment_metrics || stats.equipment_metrics || {};
                 const coverage = metrics.equipment_coverage == null ? "--" : `${(metrics.equipment_coverage*100).toFixed(1)}%`;
@@ -3179,7 +3190,7 @@
         }
 
         function renderKungfuHistoryLabel(member) {
-            if (member?.kungfu_freshness !== "local_history") return "";
+            if (!["local_history", "personal_history"].includes(member?.kungfu_freshness)) return "";
             const evidence = member.kungfu_history_evidence || {};
             const observed = typeof evidence.observed_at === "number" && Number.isFinite(evidence.observed_at)
                 && evidence.observed_at > 0 ? formatTime(evidence.observed_at) : "未记录";
@@ -3190,7 +3201,8 @@
                 && Number.isInteger(evidence.partial_roster_count) && evidence.partial_roster_count > 0
                 && evidence.partial_roster_count <= evidence.sample_count
                 ? ` · 含${evidence.partial_roster_count}场阵容资料不齐` : "";
-            return `本地历史推断 · 最近样本 ${observed}${count}${partial}`;
+            const source = member.kungfu_freshness === "personal_history" ? "个人战绩推断" : "本地历史推断";
+            return `${source} · 最近样本 ${observed}${count}${partial}`;
         }
 
         function resolveRankingKungfuIconId(member) {

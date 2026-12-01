@@ -1,6 +1,12 @@
 # 数据库设计
 
-更新时间：2026-11-27
+更新时间：2026-11-30
+
+## 本人历史仅个人配置来源
+
+`jjc-ranking-personal-history-self-only` 不新增集合、索引、TTL或迁移。新默认排名快照的成员增加可选私有 `ranking_personal_history_evidence`：schema_version/source/read_only、原榜同一行的来源tag/rank/score/locator、SK01/账号关联、scope/anchor、两次观察时间/摘要、最新胜场tuple与packet_digest。只在实际有该来源时参加成员revision，旧成员指纹不变。`kungfu_freshness=personal_history` 与 `kungfu_history_evidence.algorithm=personal_recent_wins_v1/1` 区别于权威缓存和数字身份历史；不写 `role_identities.jjc_kungfu`、身份凭据、同步绑定、队列或比赛原文。
+
+外层装备view仍为schema2/local_win_v2，个人行packet.source为 `personal_history_v1`，只冻结本人心法、最新胜场武器、比赛ID/时间/缺失原因，team_ready固定false、teammates固定空。`JjcRankingPersonalHistoryRepo` 按精确MID只读主表，再按person_id与该场本人history的server/zone/kungfu/mmr/won唯一连接目标，仅查询目标equipment_snapshot_hash并重验内容hash；不加载队友快照或更新原文。个人binding_revision独立于当前绑定，动态GET仅读取冻结数据，不外呼、不修旧榜。公开V1/V2嵌套白名单去除私有来源、SK01、账号和snapshot引用；撤销及回滚须保留个人与既有v1/v2 reader。
 
 本文是当前项目数据库结构的维护文档。以后新增、删除、重命名集合或字段，调整索引、TTL、迁移脚本、存储归属时，必须同步更新本文。
 
