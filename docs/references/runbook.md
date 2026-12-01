@@ -1,5 +1,11 @@
 # 运行与回归手册
 
+## 排名身份语义误判回归
+
+新默认统计的初始身份绑定仍冻结，正常updated_at/画像及查询ID观察时间推进不应产生identity_changed；真实G/SK01/名字区服/局部ID/key或来源/保护状态变化仍停止。按`jjc-ranking-semantic-identity-guard`测试覆盖锁前及锁内后台补缓存、scope读前后切换、读取失败/超时/取消；cache=0和通用query_now必须仍查询，复用标cache且保留原source/time/version，未预留前零generation/外呼。武器队友不拼其他代包，personal仍只显示本人。
+
+发布只替换本轮domain/ranking/refresh源allowlist，先以生产基线组合验证并比较配置/原始对局/711旧快照守卫；重启旧消费者后核对HTTP/QQ/4worker。无数据库或配置迁移，不自动重算旧快照。回滚恢复本轮源文件，保留已上线personal/v1/v2 reader。统计拒绝结果不等于撤销已经发生的缓存写入；两端语义比较不保证检测全部ABA。实际测试与发布状态见change验收，不将计划当结果。
+
 ## 原榜本人历史仅个人配置回归
 
 新默认统计在两个身份/本地兜底开关同时开启、既有结果未知且无完整性或鉴权停止时，允许原榜同一行SK01查询本人history。仍使用现有evidence client，不新增凭据或配置。每角色两次size50/cursor0、15秒、每轮最多20个人来源角色，共享原100次桥接请求预算；实际IO未结束前持有owner，取消或超时后的晚到401/403/429/冷却信号仍停止下一角色外呼。无效前缀不跳过补旧胜，扫描不足明确未知。

@@ -55,6 +55,11 @@ class RankingKungfuCacheTests(unittest.IsolatedAsyncioTestCase):
             patch("src.services.jx3.jjc_ranking.time.time", return_value=NOW),
             patch("src.services.jx3.jjc_ranking.cfg.JJC_RANKING_KUNGFU_CACHE_ENABLED", 1, create=True),
             patch("src.services.jx3.jjc_ranking.cfg.JJC_KUNGFU_REFRESH_ENABLED", 1, create=True),
+            # These tests exercise the original cache mode independently of
+            # production's optional identity/history/equipment switches.
+            patch("src.services.jx3.jjc_ranking.cfg.JJC_RANKING_VERIFIED_IDENTITY_ENABLED", 0),
+            patch("src.services.jx3.jjc_ranking.cfg.JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED", 0),
+            patch("src.services.jx3.jjc_ranking.cfg.JJC_RANKING_LOCAL_WIN_EQUIPMENT_ENABLED", 0),
             patch("src.services.jx3.jjc_ranking.logger", MagicMock()),
             patch("src.services.jx3.jjc_ranking.get_db", side_effect=AssertionError("use injected repo")),
             patch("src.services.jx3.jjc_ranking.random_sleep", new=AsyncMock(side_effect=AssertionError("no per-role sleep"))),

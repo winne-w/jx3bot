@@ -17,6 +17,7 @@ logger = foreground_safe_logger(logger, component="ranking")
 import config as cfg
 
 from src.domain.kungfu_catalog import tank_names
+from src.domain.role_identity import same_identity_value, same_ranking_identity
 from src.services.jx3.indicator_utils import parse_3v3_indicator
 from src.services.jx3.role_identity_recovery import indicator_matches_request, recover_query_ids
 from src.services.jx3.kungfu import get_role_indicator, get_kungfu_detail_by_role_info, merge_replay_global_ids_into_match_detail
@@ -162,6 +163,8 @@ class JjcRankingService:
         identities = await repo.resolve_ranking_identities_batch(self._ranking_identity_inputs(players))
         if len(identities) != len(players):
             raise ValueError("ranking identity batch must preserve every position")
+        # Freeze the initial binding even if a repository adapter reuses objects.
+        identities = copy.deepcopy(identities)
         valid_names = set(self.kungfu_healer_list + self.kungfu_dps_list + self._tank_kungfu_list())
         canonical_ids = {item["name"]: item["id"] for item in get_jjc_kungfu_catalog()}
         members = []
@@ -272,22 +275,73 @@ class JjcRankingService:
             logger.warning("排行榜缺失心法直接查询失败: rank={} exception_type={}", rank, type(exc).__name__)
             return member
 
-    @staticmethod
-    def _identity_guard(identity: Dict[str, Any]) -> tuple:
-        fields = ("_id", "identity_key", "global_id", "global_role_id", "server", "name", "zone",
-                  "game_role_id", "role_id", "profile_observed_at", "role_info_observed_match_time",
-                  "role_info_source", "role_info_updated_at", "global_role_id_refreshed_at",
-                  "global_role_id_refresh_source", "updated_at")
-        return tuple((key, key in identity, type(identity.get(key)).__name__, identity.get(key))
-                     for key in fields)
+    def _ranking_scope_failure(self, policy: KungfuPolicy) -> Optional[str]:
+        try:
+            current = self._ranking_kungfu_policy()
+            return None if same_identity_value(current.scope, policy.scope) else "scope_changed"
+        except Exception:
+            return "scope_unavailable"
 
-    async def _ranking_identity_unchanged(self, identity: Optional[Dict[str, Any]]) -> bool:
+    async def _read_ranking_identity(
+        self, identity: Optional[Dict[str, Any]], policy: KungfuPolicy,
+    ) -> tuple:
+        """Read observations without allowing them to redefine the initial binding."""
+        failure = self._ranking_scope_failure(policy)
+        if failure:
+            return None, failure
         if identity is None:
-            return True
+            return None, None
         if self.identity_repo is None or not callable(getattr(self.identity_repo, "get_by_id", None)):
-            return False
-        current = await self.identity_repo.get_by_id(identity.get("_id"))
-        return isinstance(current, dict) and self._identity_guard(current) == self._identity_guard(identity)
+            return None, "identity_read_unavailable"
+        try:
+            current = await asyncio.wait_for(self.identity_repo.get_by_id(identity.get("_id")), 3.0)
+        except asyncio.TimeoutError:
+            return None, "identity_read_timeout"
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return None, "identity_read_failed"
+        failure = self._ranking_scope_failure(policy)
+        if failure:
+            return None, failure
+        if not isinstance(current, dict):
+            return None, "identity_missing"
+        if not same_ranking_identity(current, identity):
+            return None, "identity_changed"
+        return current, None
+
+    @staticmethod
+    def _ranking_guard_failure(member: Dict[str, Any], reason: str,
+                               round_context: Dict[str, Any]) -> Dict[str, Any]:
+        # A read failure is not upstream evidence for another remote fallback.
+        status = "scope_changed" if reason.startswith("scope_") else "identity_read_failed"
+        if reason == "identity_changed":
+            status = "identity_changed"
+        round_context["personal_history_gate"] = {"status": status, "reason": reason}
+        return {**member, "found": False, "kungfu": None, "kungfu_id": None,
+                "kungfu_freshness": "unknown", "classification_metadata_version": 1,
+                "kungfu_unknown_reason": reason}
+
+    def _ranking_cached_member(self, member: Dict[str, Any], identity: Dict[str, Any],
+                               policy: KungfuPolicy) -> Optional[Dict[str, Any]]:
+        saved = identity.get("jjc_kungfu")
+        canonical = {entry["name"]: entry["id"] for entry in get_jjc_kungfu_catalog()}
+        status = policy.evaluate(saved, time.time(), valid_names=canonical)
+        if (status["freshness"] == "unknown" or
+                canonical.get(saved["name"]) != saved.get("kungfu_id")):
+            return None
+        context = display_context(identity, policy.scope)
+        # Cache reuse does not manufacture a same-generation display packet.
+        # Subsequent overlay reads retain their existing cache > baseline rule.
+        return {**member, "found": True, "kungfu": saved["name"], "kungfu_id": saved["kungfu_id"],
+                "kungfu_freshness": status["freshness"], "kungfu_unknown_reason": None,
+                "kungfu_verified_at": saved.get("verified_at"), "kungfu_source": saved.get("source"),
+                "kungfu_selected_source": saved.get("source"),
+                "kungfu_publish_version": saved.get("publish_version"), "kungfu_acquisition": "cache",
+                **{"display_" + key: copy.deepcopy(value) for key, value in context.items()},
+                "display_packet": None, "display_attempt": None, "self_kungfu_id": None,
+                "weapon_checked": False, "teammates_checked": False, "weapon_name": None,
+                "weapon_icon": None, "weapon_quality": None, "teammates": []}
 
     @staticmethod
     def _current_ranking_locator(member: Dict[str, Any]) -> Dict[str, Any]:
@@ -404,7 +458,7 @@ class JjcRankingService:
     async def _query_ranking_member_with_local_fallback(
         self, member: Dict[str, Any], identity: Optional[Dict[str, Any]],
         policy: KungfuPolicy, anchor: float, *, identity_enabled: bool,
-        fallback_enabled: bool, round_context: Dict[str, Any],
+        fallback_enabled: bool, round_context: Dict[str, Any], allow_cache_reuse: bool = False,
     ) -> Dict[str, Any]:
         """Separate real-time publication failures from read-only historical evidence."""
         result = dict(member, classification_metadata_version=1)
@@ -413,8 +467,18 @@ class JjcRankingService:
             if member.get("global_id") not in (None, "") and numeric_id(member["global_id"]) is None:
                 return {**result, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
                         "kungfu_unknown_reason": "global_id_conflict"}
+            current, failure = await self._read_ranking_identity(identity, policy)
+            if failure:
+                return self._ranking_guard_failure(result, failure, round_context)
             if self._identity_is_current_locator(member, identity):
-                outcome = await self.kungfu_query_service.query_now_outcome(identity)
+                if allow_cache_reuse and current is not None:
+                    cached = self._ranking_cached_member(result, current, policy)
+                    if cached is not None:
+                        logger.info("Ranking kungfu cache reused: rank={} stage=before_lock", member.get("rank"))
+                        return cached
+                # Pass the original identity, preserving changes during lock waiting.
+                outcome = await self.kungfu_query_service.query_now_outcome(
+                    identity, ranking_policy=policy, allow_cache_reuse=allow_cache_reuse)
             else:
                 outcome = await self._query_ranking_live_without_publication(member, policy)
             if not isinstance(outcome, dict):
@@ -423,10 +487,15 @@ class JjcRankingService:
                 key: outcome[key] for key in ("status", "reason", "auth", "rate_limited") if key in outcome}
             if outcome.get("auth") or outcome.get("rate_limited"):
                 round_context["personal_history_stopped"] = True
-            if not await self._ranking_identity_unchanged(identity):
-                return {**result, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
-                        "kungfu_unknown_reason": "identity_changed"}
+            _, failure = await self._read_ranking_identity(identity, policy)
+            if failure:
+                return self._ranking_guard_failure(result, failure, round_context)
             if outcome.get("status") == "success":
+                if outcome.get("acquisition") == "cache":
+                    # Bind the cached value selected under the lock, rather than
+                    # replacing it with a potentially newer post-read version.
+                    cached_identity = {**identity, "jjc_kungfu": outcome.get("result")}
+                    return self._ranking_cached_member(result, cached_identity, policy) or result
                 live = self._ranking_live_member(result, outcome, policy)
                 # A malformed confirmed publication is an integrity error, not
                 # an excuse to silently replace it with a historical result.
@@ -473,9 +542,9 @@ class JjcRankingService:
                 # The classifier returns its input proof for audit, but only
                 # this orchestrator decides whether it grants any write rights.
                 result["ranking_identity_evidence"] = evidence
-            if not await self._ranking_identity_unchanged(identity):
-                return {**member, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
-                        "classification_metadata_version": 1, "kungfu_unknown_reason": "identity_changed"}
+            _, failure = await self._read_ranking_identity(identity, policy)
+            if failure:
+                return self._ranking_guard_failure(member, failure, round_context)
             return result
         except asyncio.CancelledError:
             raise
@@ -507,6 +576,7 @@ class JjcRankingService:
         self, member: Dict[str, Any], identity: Optional[Dict[str, Any]],
         policy: KungfuPolicy, anchor: float, *, raw_player: Dict[str, Any], ranking_tag: Any,
         identity_enabled: bool, fallback_enabled: bool, round_context: Dict[str, Any],
+        allow_cache_reuse: bool = False,
     ) -> Dict[str, Any]:
         """Use an independent original-row history source after existing paths.
 
@@ -520,7 +590,8 @@ class JjcRankingService:
         round_context.pop("personal_history_gate", None)
         result = await self._query_ranking_member_with_local_fallback(
             member, identity, policy, anchor, identity_enabled=identity_enabled,
-            fallback_enabled=fallback_enabled, round_context=round_context)
+            fallback_enabled=fallback_enabled, round_context=round_context,
+            allow_cache_reuse=allow_cache_reuse)
         if (result.get("found") or self.personal_history_service is None
                 or not (identity_enabled and fallback_enabled)
                 or member.get("global_id") not in (None, "")
@@ -540,8 +611,11 @@ class JjcRankingService:
             # canonical numeric identity remains under the existing protocol.
             allowed = not (self._identity_is_current_locator(member, identity)
                            and isinstance(identity, dict) and identity.get("global_id"))
-        if not allowed or not await self._ranking_identity_unchanged(identity):
+        if not allowed:
             return result
+        _, failure = await self._read_ranking_identity(identity, policy)
+        if failure:
+            return self._ranking_guard_failure(result, failure, round_context)
         try:
             from src.domain.jjc_personal_history import (
                 ranking_personal_provenance, validate_personal_member)
@@ -552,9 +626,9 @@ class JjcRankingService:
                 copy.deepcopy(member), provenance, dict(policy.scope), anchor,
                 request_context=round_context)
             self._apply_personal_history_cooldown(round_context)
-            if not await self._ranking_identity_unchanged(identity):
-                return {**member, "found": False, "kungfu": None, "kungfu_freshness": "unknown",
-                        "classification_metadata_version": 1, "kungfu_unknown_reason": "identity_changed"}
+            _, failure = await self._read_ranking_identity(identity, policy)
+            if failure:
+                return self._ranking_guard_failure(member, failure, round_context)
             if isinstance(personal, dict) and personal.get("status") == "ok" and personal.get("found") is True:
                 validate_personal_member(personal, dict(policy.scope), time.time())
                 personal_proof = personal.get("ranking_personal_history_evidence") or {}
@@ -1651,7 +1725,7 @@ class JjcRankingService:
                             kungfu_info, resolved["identities"][i], policy, anchor,
                             raw_player=player, ranking_tag=ranking_data.get("defaultWeek"),
                             identity_enabled=identity_enabled, fallback_enabled=fallback_enabled,
-                            round_context=round_context)
+                            round_context=round_context, allow_cache_reuse=use_local)
                 elif use_local:
                     kungfu_info = resolved["members"][i]
                     if not kungfu_info["found"]:
