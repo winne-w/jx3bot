@@ -7,3 +7,7 @@
 方案三路对抗V2复核、8业务文件独立功能/安全代码review及历史zone漏G增量闭环完成。Python3.9/3.13扩大回归各808通过，22身份恢复测试独立进程各通过，合计各830通过、0 skip。五项未修改基线断言在原main09874a5双版本各复现，单列保留：存储依赖边界1项与旧stats_repo保存/赛季查询预期4项。新纯repair专用测试含1000行24替换、976BSON保留、3个真实本地Mongo CAS/并发/类型/回滚用例。
 
 原summary与原始榜单已保存于生产私有备份目录，SHA256验读通过，1000人的原始rank/name/server/game_role_id/score逐一一致。尚未写入生产summary；后续先生产组合、精确文件发布、安装路径只读prepare，再PR及备份后apply。
+
+## V3增量
+
+首包9d78f12已于13:56+08部署，HTTP/QQ/4worker正常，PR #34已创建。安装只读prepare恢复23人后，第989名原榜gameRoleId空值触发来源合同拒绝，未写summary。新增个人来源局部ID可空且不转借画像ID，normal/local正ID门槛保持；两路方案/代码增量review通过。双版本各815+22+1=838通过，0 skip，待生产组合与增量发布后重验全部24。

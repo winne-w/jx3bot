@@ -57,13 +57,18 @@ def source_member(member):
     """Normalize only the original ranking locator, never a current profile ID."""
     if not isinstance(member, dict):
         raise ValueError("invalid_personal_member")
-    rid = positive(member.get("game_role_id") or member.get("role_id"))
+    explicit_id = "game_role_id" in member
+    raw_id = member.get("game_role_id") if explicit_id else member.get("role_id")
+    rid = positive(raw_id)
+    # A missing original locator is valid only for the source-bound personal
+    # history contract. Never replace it with a current profile's borrowed ID.
+    missing_id = explicit_id and raw_id in (None, "")
     rank, score = positive(member.get("rank")), positive(member.get("score"))
-    if (rid is None or rank is None or rank > 1000 or score is None
+    if (rid is None and not missing_id or rank is None or rank > 1000 or score is None
             or not all(_text(member.get(k)) for k in ("name", "server", "zone"))):
         raise ValueError("invalid_personal_member")
     return {"rank": rank, "score": score, "name": member["name"], "server": member["server"],
-            "zone": member["zone"], "game_role_id": str(rid)}
+            "zone": member["zone"], "game_role_id": str(rid) if rid is not None else None}
 
 
 def validate_provenance(value):
@@ -96,7 +101,7 @@ def ranking_personal_provenance(raw_row, tag):
     accounts = [v for v in (raw_row.get("personId"), (nested or {}).get("id")) if v not in (None, "")]
     if (not sks or any(v != sks[0] for v in sks)
             or (accounts and any(v != accounts[0] for v in accounts))
-            or (not accounts and len(sks) != 2)):
+            or ((not accounts or person.get("gameRoleId") in (None, "")) and len(sks) != 2)):
         raise ValueError("personal_provenance_conflict")
     server = person.get("server")
     record = source_member({"rank": raw_row.get("rankNum"), "score": raw_row.get("score"),
@@ -163,7 +168,8 @@ def validate_personal_member(member, scope, completed_at):
             or latest["total_mmr"] < 0):
         raise ValueError("invalid_personal_latest_win")
     accountless = provenance["person_id"] is None
-    if ((accountless or original["server"] != provenance["locator"]["server"])
+    if ((accountless or original["game_role_id"] is None
+            or original["server"] != provenance["locator"]["server"])
             and (latest["server"] != original["server"] or latest["zone"] != original["zone"]
                  or latest["total_mmr"] != original["score"])):
         raise ValueError("personal_historical_server_unverified")

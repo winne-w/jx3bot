@@ -100,6 +100,28 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("display_identity_id", original)
         self.assertEqual(original["name"], self.member["name"])
 
+    async def test_real_personal_history_handles_missing_raw_id_and_borrowed_profile_id(self):
+        from tests.test_jjc_ranking_personal_accountless import accountless_row
+        from tests.test_jjc_ranking_personal_history import (
+            member, history_rows, SCOPE as PERSONAL_SCOPE, ANCHOR, NOW as PERSONAL_NOW)
+        from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
+        self.member, self.raw = member(), accountless_row()
+        self.member.update(game_role_id="", role_id="999", global_id="456")
+        self.raw["personInfo"]["gameRoleId"] = ""
+        self.anchor, self.policy = ANCHOR, KungfuPolicy(PERSONAL_SCOPE)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
+        request = AsyncMock(return_value={"code": 0, "data": history_rows()})
+        weapon = SimpleNamespace(read_self_weapon=AsyncMock(side_effect=AssertionError("no weapon read")))
+        personal = RankingPersonalHistoryService(weapon, request, clock=lambda: PERSONAL_NOW)
+        self.service = replace(self.service, personal_history_service=personal)
+        result = await self.lookup()
+        self.assertTrue(result["found"])
+        self.assertEqual(result["kungfu"], "灵素")
+        self.assertIsNone(result["game_role_id"])
+        self.assertNotIn("global_id", result)
+        self.assertEqual(request.await_count, 2)
+        weapon.read_self_weapon.assert_not_awaited()
+
     async def test_final_local_conflicts_and_incomplete_scans_stop_independent_queries(self):
         for reason in ("identity_ambiguous", "identity_conflict", "evidence_conflict",
                        "candidate_scan_incomplete", "identity_evidence_timeout",

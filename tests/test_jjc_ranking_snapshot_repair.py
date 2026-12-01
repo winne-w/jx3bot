@@ -88,6 +88,33 @@ def repaired(baseline=None):
 
 
 class BuilderTests(unittest.TestCase):
+    def test_personal_missing_original_id_repairs_without_borrowing_profile_locator(self):
+        from tests.test_jjc_ranking_personal_accountless import accountless_member, accountless_row
+        from src.domain.jjc_personal_history import ranking_personal_provenance
+        source = unknown(); source["game_role_id"] = ""
+        with patch(__name__ + ".unknown", return_value=source):
+            baseline = original(total=1)
+        raw = accountless_row(); raw["personInfo"]["gameRoleId"] = ""
+        replacement = accountless_member(); replacement["game_role_id"] = None
+        proof = replacement["ranking_personal_history_evidence"]
+        proof["source_member"]["game_role_id"] = None
+        proof["provenance"] = ranking_personal_provenance(raw, baseline["default_week"])
+        repaired = build_repaired_snapshot(baseline, [replacement], expected_unknown_ranks=[1],
+            completed_at=NOW, now=NOW, source_rows={1: raw}, source_cache_time=ANCHOR)
+        row = repaired["equipment_view"]["members"][0]
+        self.assertTrue(row["found"])
+        self.assertIsNone(row["game_role_id"])
+        self.assertNotIn("role_id", row)
+        self.assertNotIn("global_id", row)
+
+    def test_missing_original_id_does_not_authorize_normal_numeric_proof(self):
+        source = unknown(); source["game_role_id"] = None
+        with patch(__name__ + ".unknown", return_value=source):
+            baseline = original(total=1)
+        changed = local_member(source)
+        self.assert_code("local_locator_missing", lambda: build_repaired_snapshot(
+            baseline, [changed], expected_unknown_ranks=[1], completed_at=NOW, now=NOW))
+
     def assert_code(self, code, call):
         with self.assertRaises(SnapshotRepairError) as cm:
             call()

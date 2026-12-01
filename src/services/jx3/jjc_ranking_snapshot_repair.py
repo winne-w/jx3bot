@@ -102,7 +102,7 @@ def _validate_source_row(raw: Dict[str, Any], member: Dict[str, Any]) -> None:
         original = source_member({"rank": raw["rankNum"], "score": raw["score"],
             "name": strip_server_suffix(person["roleName"], person["server"]),
             "server": person["server"], "zone": person["zone"],
-            "game_role_id": person["gameRoleId"]})
+            "game_role_id": person.get("gameRoleId")})
         if not _same(original, source_member(member)):
             raise ValueError("source row changed")
     except Exception as exc:
@@ -170,6 +170,8 @@ def _validate_replacement(original: Dict[str, Any], member: Dict[str, Any], *,
                 or not proof["observed_from"] <= proof["observed_to"] <= proof["validated_at"] <= completed_at):
             raise SnapshotRepairError("invalid_identity_observation")
         expected = source_member(original)
+        if expected["game_role_id"] is None:
+            raise SnapshotRepairError("local_locator_missing")
         locator = {key: expected[key] for key in ("server", "name", "zone")}
         locator["role_id"] = expected["game_role_id"]
         if not _same(proof.get("source_locator"), locator):

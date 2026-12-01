@@ -16,7 +16,7 @@ The system SHALL require a complete exact current locator witness and uniqueness
 - **THEN** classification MAY continue for this result only without modifying zone metadata or granting new writes
 
 ### Requirement: Accountless original-row histories classify only the role's kungfu
-The system SHALL support accountless original ranking rows only when both same-row SK01 sources agree and complete twice-observed bounded history matches the frozen server, zone and score at its latest in-window winning record. Existing account-bearing provenance remains compatible. Accountless weapon repositories SHALL return unknown before any database read; readers SHALL reject accountless weapon packets containing weapon data or teammates.
+The system SHALL support accountless original ranking rows only when both same-row SK01 sources agree and complete twice-observed bounded history matches the frozen server, zone and score at its latest in-window winning record. An explicitly missing original local role ID SHALL be represented as null for personal-only histories without borrowing a profile ID; it SHALL use the same strict dual-source and latest-record checks. Numeric local identity proofs SHALL still require a valid original local ID. Existing account-bearing positive-ID provenance remains compatible. Accountless weapon repositories SHALL return unknown before any database read; readers SHALL reject accountless weapon packets containing weapon data or teammates.
 
 #### Scenario: Role history is available but account fields are empty
 - **WHEN** the independent same-row source and strict history conditions hold

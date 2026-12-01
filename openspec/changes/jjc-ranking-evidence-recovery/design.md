@@ -1,4 +1,4 @@
-# 排名缺失心法的独立证据恢复方案 V2
+# 排名缺失心法的独立证据恢复方案 V3
 
 用户于2026-12-01明确授权：按三个方向形成方案、子agent对抗review并收敛，随后实现、测试、独立review、生产发布、创建GitHub PR，以及备份后补齐本轮24人。此授权覆盖方案与计划迭代，无需重复确认；不合并PR、不发送QQ消息。公司GitLab评审规范已由用户明确豁免。
 
@@ -20,6 +20,10 @@ TuilanKungfuClient保持拒绝实时发布。仅当role_id/name/server/zone四�
 至少一场完整6人见证必须精确匹配原榜server/name/zone/role_id且指向唯一G。其他场次的历史zone不同，仅作为候选约束，不作为当前zone身份见证；仅当这些目标记录都有G且都指向同一已验证G时允许分类。只有旧zone、缺zone、异G或同场zone矛盾均不可恢复。新增接受历史zone变体的证明标classification_only，去canonical/display，不获得画像或队列写权。保留完整性与双读/有界扫描，不修改原始zone或画像。
 
 ## 方向三：个人心法与账号武器权限分开
+
+安装后真实只读验收补充：989原榜gameRoleId为空，保存行game_role_id也为空，但role_id由画像借入；V2原始来源仍要求数字局部ID而拒绝。V3只为个人来源允许原榜局部ID缺失，绝不把画像借ID写入原始来源。source_member在game_role_id键明确存在且None/空字符串时规范为None，不回退role_id；非空非法、0、bool继续拒绝；仅该键完全未出现时保留旧role_id数字fallback。无任何ID键的畸形旧输入继续拒绝，旧正ID来源与revision不变。
+
+缺账号或原始局部ID缺失的新来源都要求同一原榜双SK一致，以及最新在窗胜场server/zone/score匹配冻结行和双读不变。domain/service/reader共同支持canonical game_role_id=None，仍无G/identity/队友写权；缺账号武器继续未知且零读取。共享helper可空不放宽normal/local：snapshot repair普通本地分支显式要求原始局部ID为合法正ID，None只能走原榜SK个人来源；identity evidence数字定位门槛不改。原包字段缺失与空字段由.get规范，不转借画像ID。新边界经独立功能/安全方案复核后实施，再执行实际安装验收。
 
 缺账号新路径要求同一原榜行两份SK01均存在、一致且合法，tag/rank/score/locator/原行摘要验证通过；账号齐全旧路径仍允许至少一份同源SK01。person_id允许缺失（统一None），非空账号来源互相冲突或非法值仍拒绝。旧非空person_id证据与revision原样兼容。
 个人history在原anchor、赛季14天窗口，以最近最多10胜且至少3票严格多数分类，仍两次完整观察相同、有界大小/时间/请求数、鉴权与限流停机。无账号时额外要求最新在窗history.server/zone/total_mmr精确等于原冻结榜单，并为最近胜场；禁止赋予数字G或current binding。武器读取在person_id缺失时直接unknown(personal_weapon_account_missing)，service跳过且repo直接入口也在任何Mongo读取前早拒，防止None==None匹配。个人心法保留且无队友。person_id存在时原武器精确目标协议不变。reader也复核无账号latest_win的server/zone/score等于冻结榜单，强制equipment_state=unknown且weapon_name/quality/icon全空。

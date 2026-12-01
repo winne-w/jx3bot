@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 from src.domain.jjc_personal_history import (
     digest, personal_binding_revision, ranking_personal_provenance,
-    validate_personal_member, validate_provenance,
+    validate_personal_member, validate_provenance, source_member,
 )
 from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
 from src.storage.mongo_repos.jjc_ranking_personal_history_repo import JjcRankingPersonalHistoryRepo
@@ -31,6 +31,41 @@ def accountless_member():
 
 
 class AccountlessDomainTests(unittest.TestCase):
+    def test_explicitly_missing_original_id_does_not_borrow_profile_id(self):
+        for value in (None, ""):
+            row = accountless_row()
+            row["personInfo"]["gameRoleId"] = value
+            proof = ranking_personal_provenance(row, 48)
+            self.assertIsNone(proof["locator"]["game_role_id"])
+            frozen = dict(member(), game_role_id=value, role_id="999")
+            self.assertIsNone(source_member(frozen)["game_role_id"])
+        row = accountless_row(); row["personInfo"].pop("gameRoleId")
+        self.assertIsNone(ranking_personal_provenance(row, 48)["locator"]["game_role_id"])
+        legacy = member(); legacy.pop("game_role_id"); legacy["role_id"] = "101"
+        self.assertEqual(source_member(legacy)["game_role_id"], "101")
+        legacy.pop("role_id")
+        with self.assertRaises(ValueError): source_member(legacy)
+
+    def test_invalid_nonempty_original_id_never_borrows_a_valid_profile_id(self):
+        for value in (0, "0", False, True, "invalid", " "):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                source_member(dict(member(), game_role_id=value, role_id="101"))
+        row = raw_row(); row["personInfo"]["gameRoleId"] = None; row.pop("globalId")
+        with self.assertRaises(ValueError): ranking_personal_provenance(row, 48)
+
+    def test_missing_id_reader_revalidates_head_even_with_an_account(self):
+        raw = raw_row(); raw["personInfo"]["gameRoleId"] = None
+        row = make_personal_member(); row["game_role_id"] = None
+        proof = row["ranking_personal_history_evidence"]
+        proof["source_member"]["game_role_id"] = None
+        proof["provenance"] = ranking_personal_provenance(raw, 48)
+        validate_personal_member(row, SCOPE, NOW)
+        for field, value in (("server", "other-server"), ("zone", "other-zone"), ("total_mmr", 2501)):
+            changed = copy.deepcopy(row)
+            changed["ranking_personal_history_evidence"]["latest_win"][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate_personal_member(changed, SCOPE, NOW)
+
     def test_empty_account_sources_become_none_only_with_two_agreeing_sk01s(self):
         for values in ((None, ""), ("", None), (None, None)):
             row = accountless_row()
@@ -93,6 +128,29 @@ class AccountlessDomainTests(unittest.TestCase):
 
 
 class AccountlessServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_original_id_classifies_only_original_self_history(self):
+        raw = accountless_row(); raw["personInfo"]["gameRoleId"] = ""
+        service, request, repo = self.service()
+        result = await service.resolve(dict(member(), game_role_id="", role_id="999"),
+            ranking_personal_provenance(raw, 48), SCOPE, ANCHOR)
+        self.assertTrue(result["found"])
+        self.assertIsNone(result["game_role_id"])
+        self.assertNotIn("role_id", result)
+        self.assertEqual(request.await_count, 2)
+        repo.read_self_weapon.assert_not_awaited()
+        validate_personal_member(result, SCOPE, NOW)
+
+    async def test_missing_id_with_account_still_requires_exact_latest_tuple(self):
+        raw = raw_row(); raw["personInfo"]["gameRoleId"] = None
+        rows = history_rows(); rows[0]["total_mmr"] += 1
+        service, request, repo = self.service(rows)
+        result = await service.resolve(dict(member(), game_role_id=None),
+            ranking_personal_provenance(raw, 48), SCOPE, ANCHOR)
+        self.assertFalse(result["found"])
+        self.assertEqual(result["reason"], "personal_historical_server_unverified")
+        self.assertEqual(request.await_count, 1)
+        repo.read_self_weapon.assert_not_awaited()
+
     def service(self, rows=None, repo=None):
         request = AsyncMock(return_value={"code": 0, "data": rows or history_rows()})
         repo = repo or SimpleNamespace(read_self_weapon=AsyncMock(side_effect=AssertionError("no weapon read")))

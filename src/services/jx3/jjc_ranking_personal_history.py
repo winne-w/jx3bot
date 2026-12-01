@@ -221,7 +221,8 @@ class RankingPersonalHistoryService:
                     raise ValueError(stop_reason)
                 check()
                 prefix, wins = self._prefix(raw, scope, anchor)
-                if provenance["person_id"] is None or original["server"] != provenance["locator"]["server"]:
+                if (provenance["person_id"] is None or original["game_role_id"] is None
+                        or original["server"] != provenance["locator"]["server"]):
                     head = prefix[0]
                     if (head["server"] != original["server"] or head["zone"] != original["zone"]
                             or head["total_mmr"] != original["score"] or head != wins[0]):
