@@ -12,6 +12,9 @@
 
 ## Completed
 
+- `../../openspec/changes/archive/2026-12-01-jjc-ranking-evidence-recovery/tasks.md`
+  - 主题：榜单独立心法证据恢复，已发布并补齐本轮24人为1000/1000；测试、独立review与公开接口验收完成，PR #34保持Open。
+
 - `completed/jjc-ranking-role-inspect.md`
   - 主题：竞技场统计页角色下钻、最近 3v3 战绩与对局详情按需缓存
   - 详细说明：`docs/exec-plans/completed/jjc-ranking-role-inspect-plan.md`

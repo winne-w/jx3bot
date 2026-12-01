@@ -409,7 +409,8 @@ class JjcRankingService:
                     getattr(self.kungfu_query_service, "cooldown_until", 0),
                     time.time() + max(300, exc.retry_after or 0))
             status = ("scope_changed" if exc.code == "scope_mismatch" else
-                      "identity_changed" if exc.code == "identity_mismatch" else "upstream_failure")
+                      "identity_changed" if exc.code in ("identity_mismatch", "query_token_mismatch")
+                      else "upstream_failure")
             return {"status": status, "reason": exc.code, "auth": exc.auth,
                     "rate_limited": exc.code == "rate_limited"}
         except Exception as exc:
@@ -502,7 +503,9 @@ class JjcRankingService:
                 return live
             reason = str(outcome.get("reason") or outcome.get("status") or "query_failed")
             result.update(kungfu_fallback_reason=reason, kungfu_unknown_reason=reason)
-            if outcome.get("status") not in {"upstream_failure", "no_kungfu", "cooldown"}:
+            token_only = (outcome.get("status") == "identity_changed"
+                          and reason == "query_token_mismatch")
+            if not token_only and outcome.get("status") not in {"upstream_failure", "no_kungfu", "cooldown"}:
                 return result
             if self.identity_evidence_service is None or not (identity_enabled or fallback_enabled):
                 return result
@@ -525,10 +528,13 @@ class JjcRankingService:
             canonical = proof.get("canonical_identity_id")
             # A historical numeric link cannot authorize a profile or queue
             # rebind. Only the already matching current locator keeps that right.
-            if (not self._identity_is_current_locator(member, identity)
+            if (token_only or proof.get("classification_only") is True
+                    or not self._identity_is_current_locator(member, identity)
                     or str(canonical or "") != str((identity or {}).get("_id") or "")):
                 canonical = None
                 evidence.pop("canonical_identity_id", None)
+                if token_only or proof.get("classification_only") is True:
+                    evidence["classification_only"] = True
             if canonical is not None:
                 evidence["canonical_identity_id"] = str(canonical)
             result.update(global_id=str(proof["global_id"]), ranking_identity_evidence=evidence)
@@ -592,10 +598,15 @@ class JjcRankingService:
             member, identity, policy, anchor, identity_enabled=identity_enabled,
             fallback_enabled=fallback_enabled, round_context=round_context,
             allow_cache_reuse=allow_cache_reuse)
+        # Only the numeric ID supplied by this original ranking row has source
+        # authority here. A current profile's ID must not revoke that row's
+        # independent self-history source or be carried into its result.
+        raw_person = raw_player.get("personInfo") if isinstance(raw_player, dict) else None
+        raw_has_numeric_identity = (isinstance(raw_person, dict)
+                                    and raw_person.get("globalId") not in (None, ""))
         if (result.get("found") or self.personal_history_service is None
                 or not (identity_enabled and fallback_enabled)
-                or member.get("global_id") not in (None, "")
-                or result.get("global_id") not in (None, "")
+                or raw_has_numeric_identity
                 or round_context.get("personal_history_stopped")
                 or getattr(self.kungfu_query_service, "cooldown_until", 0) > time.time()
                 or result.get("kungfu_unknown_reason") in
@@ -613,17 +624,32 @@ class JjcRankingService:
                            and isinstance(identity, dict) and identity.get("global_id"))
         if not allowed:
             return result
+        # Do not use an earlier upstream failure to mask a subsequent local
+        # identity conflict, incomplete scan or storage failure. Existing
+        # unbound locator failures retain their independent-source contract.
+        final_reason = result.get("kungfu_unknown_reason")
+        insufficient = {"identity_unresolved", "identity_zone_unverified",
+                        "identity_locator_missing", "indicator_locator_mismatch",
+                        "identity_mismatch", "invalid_indicator", "unknown_kungfu",
+                        "upstream_error", "request_timeout", "request_failed",
+                        "query_service_unavailable"}
+        borrowed_identity = (member.get("global_id") not in (None, "")
+                             or result.get("global_id") not in (None, ""))
+        if final_reason not in insufficient:
+            return result
+        if borrowed_identity and final_reason not in {"identity_unresolved", "identity_zone_unverified"}:
+            return result
         _, failure = await self._read_ranking_identity(identity, policy)
         if failure:
             return self._ranking_guard_failure(result, failure, round_context)
         try:
             from src.domain.jjc_personal_history import (
-                ranking_personal_provenance, validate_personal_member)
+                ranking_personal_provenance, source_member, validate_personal_member)
             provenance = ranking_personal_provenance(raw_player, ranking_tag)
             if not provenance:
                 return result
             personal = await self.personal_history_service.resolve(
-                copy.deepcopy(member), provenance, dict(policy.scope), anchor,
+                source_member(member), provenance, dict(policy.scope), anchor,
                 request_context=round_context)
             self._apply_personal_history_cooldown(round_context)
             _, failure = await self._read_ranking_identity(identity, policy)

@@ -1,5 +1,15 @@
 # 运行与回归手册
 
+## 显式授权的排名快照修复
+
+仅在用户明确授权目标快照及缺失集合时使用`jjc_ranking_snapshot_repair`管理组件。先冻结原summary与同anchor/tag的原榜BSON，逐目标验证rank/score/locator及来源摘要；只读prepare直接用分类组件并为身份/队列/缓存/源仓储安装写tripwire，不调用query_now_outcome真实刷新服务、get_ranking_kungfu_data或save_ranking_stats。未知集合必须与预期完全一致。
+
+deepcopy原冻结成员，仅替换授权未知行并使用纯builder重建全部统计和revision，验证其他成员BSON不变。备份summary/details/peak及SHA256、验读，再以`compare_and_swap_snapshot`对单summary原文CAS；命令超限/来源或metadata漂移停止，不降级guard。未确认写入须读回精确candidate，不盲重放；重复已应用candidate应0写。V2明细同view派生，峰值独立不删。核验contract1/2、bootstrap、flat、各范围、个人无私有身份/队友及配置/原始比赛守卫。
+
+数据rollback使用`rollback_snapshot(applied=实际候选原文, backup=验证备份)`，拒绝覆盖后继版本。新person_id=null个人证明发布后，不可直接恢复旧reader：先确认目标及其他新快照均可读，或保留兼容reader。代码发布只有在候选进程尚未启动、确认无新格式数据时可自动恢复旧文件；候选可能启动后保留兼容reader，不能依据一次数据检查直接恢复旧reader，读不确定时保留新reader并排障。
+
+严格个人新证明为schema_version=2：latest_record核验原榜区服分数，允许负局；latest_win仍为首个胜局并关联投票和武器。两者取同一次第二观察，负head不在任何胜局IDs中。不要把胜局分数覆盖为榜单分数，不要删除最新负局来找旧匹配局。旧v1证明原合同不重解释，部署/回滚同样须保留兼容v2 reader。
+
 ## 排名身份语义误判回归
 
 新默认统计的初始身份绑定仍冻结，正常updated_at/画像及查询ID观察时间推进不应产生identity_changed；真实G/SK01/名字区服/局部ID/key或来源/保护状态变化仍停止。按`jjc-ranking-semantic-identity-guard`测试覆盖锁前及锁内后台补缓存、scope读前后切换、读取失败/超时/取消；cache=0和通用query_now必须仍查询，复用标cache且保留原source/time/version，未预留前零generation/外呼。武器队友不拼其他代包，personal仍只显示本人。

@@ -75,6 +75,37 @@ class RankingVerifiedFallbackIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.lookup())["found"])
         self.local.resolve.assert_not_awaited()
 
+    async def test_verified_locator_token_difference_uses_only_read_only_local_evidence(self):
+        self.direct.query_now_outcome.return_value = {
+            "status": "identity_changed", "reason": "query_token_mismatch"}
+        self.member.update(display_identity_id=str(self.identity["_id"]), display_locator={"old": True})
+        self.links.resolve.return_value["canonical_identity_id"] = str(self.identity["_id"])
+        result = await self.lookup()
+        self.assertTrue(result["found"])
+        self.assertFalse(self.links.resolve.call_args.kwargs["allow_remote"])
+        self.assertIsNone(result["display_identity_id"])
+        self.assertNotIn("canonical_identity_id", result["ranking_identity_evidence"])
+        self.assertTrue(result["ranking_identity_evidence"]["classification_only"])
+        repo = SimpleNamespace(enqueue_ranking_member=AsyncMock())
+        self.assertFalse(await self.service._enqueue_ranking_member_for_sync(
+            member=result, repo=repo, batch_id="fixture", queue_sync_until_time=int(NOW)))
+        repo.enqueue_ranking_member.assert_not_awaited()
+
+    async def test_general_identity_mismatch_still_stops_before_local_evidence(self):
+        self.direct.query_now_outcome.return_value = {
+            "status": "identity_changed", "reason": "identity_mismatch"}
+        self.assertFalse((await self.lookup())["found"])
+        self.links.resolve.assert_not_awaited()
+
+    async def test_historical_zone_proof_never_keeps_canonical_write_authority(self):
+        self.links.resolve.return_value.update(classification_only=True,
+            canonical_identity_id=str(self.identity["_id"]))
+        self.member["display_identity_id"] = str(self.identity["_id"])
+        result = await self.lookup()
+        self.assertTrue(result["found"])
+        self.assertIsNone(result["display_identity_id"])
+        self.assertNotIn("canonical_identity_id", result["ranking_identity_evidence"])
+
     async def test_live_success_does_not_get_overwritten_by_history(self):
         self.direct.query_now_outcome.return_value = {"status": "success", "result": {
             **SCOPE, "name": "冰心诀", "kungfu_id": 10081, "source": "indicator",

@@ -15,6 +15,61 @@ IDENTITY = {"game_role_id": "42", "zone": "电信区", "server": "测试服", "n
 SCOPE = {"season_id": "测试赛季", "season_start": 100, "pvp_type": 3, "algorithm_version": 1}
 
 
+class QueryTokenMismatchTests(unittest.IsolatedAsyncioTestCase):
+    async def check(self, info, code="identity_mismatch", identity=None):
+        http = SimpleNamespace(arequest_json=AsyncMock(return_value={"code": 0, "data": {"role_info": info}}))
+        client = TuilanKungfuClient(http_client=http, request_delay=(0, 0))
+        before = dict(identity or dict(IDENTITY, global_role_id="SK01-stored"))
+        with self.assertRaises(KungfuQueryError) as error:
+            await client.query(before, SCOPE)
+        self.assertEqual(error.exception.code, code)
+        self.assertEqual(str(error.exception), code)
+        self.assertEqual(http.arequest_json.await_count, 1)
+        self.assertEqual(before, identity or dict(IDENTITY, global_role_id="SK01-stored"))
+
+    def complete(self, **overrides):
+        return dict(role_id="42", name="测试角色", zone="电信区", server="测试服",
+                    global_role_id="SK01-current", **overrides)
+
+    async def test_complete_exact_locator_has_a_distinct_non_success_reason(self):
+        await self.check(self.complete(), "query_token_mismatch")
+        info = self.complete()
+        info.update(roleId=42, role_name="测试角色", roleName="测试角色", globalRoleId="SK01-current")
+        await self.check(info, "query_token_mismatch")
+
+    async def test_each_missing_or_changed_locator_field_cannot_open_fallback(self):
+        for key in ("role_id", "name", "server", "zone"):
+            for value in (None, "", "different"):
+                with self.subTest(key=key, value=value):
+                    info = self.complete()
+                    info[key] = value
+                    await self.check(info)
+            info = self.complete()
+            del info[key]
+            await self.check(info)
+
+    async def test_conflicting_aliases_are_not_a_query_token_exception(self):
+        for alias, value in (("roleId", "43"), ("role_name", "other-name"),
+                             ("roleName", "other-name"), ("globalRoleId", "SK01-other")):
+            with self.subTest(alias=alias):
+                info = self.complete()
+                info[alias] = value
+                await self.check(info)
+
+    async def test_malformed_query_token_cannot_become_classification_permission(self):
+        for token in ("123", "SK01-", "SK01-空", " SK01-current", "SK01-current ",
+                      "SK01-a\nb", "SK01-a\x7f", "SK01-" + "x" * 252):
+            with self.subTest(token=token):
+                info = self.complete()
+                info["global_role_id"] = token
+                await self.check(info)
+
+    async def test_conflicting_secondary_alias_is_rejected_even_if_primary_matches_stored(self):
+        info = self.complete()
+        info.update(global_role_id="SK01-stored", globalRoleId="SK01-other")
+        await self.check(info)
+
+
 def indicator(**info):
     role = dict(role_id="42", global_role_id="SK01-example", server="测试服", zone="电信区")
     role.update(info)

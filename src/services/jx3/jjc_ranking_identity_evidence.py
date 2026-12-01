@@ -69,7 +69,10 @@ class RankingIdentityEvidenceService:
             evidence.update(extra)
         result = {"status": "verified", "global_id": gid,
                   "ranking_identity_evidence": evidence}
-        if identity and numeric_id(identity.get("global_id")) == gid and identity.get("_id") is not None:
+        if evidence.get("classification_only"):
+            result["classification_only"] = True
+        if (not evidence.get("classification_only") and identity
+                and numeric_id(identity.get("global_id")) == gid and identity.get("_id") is not None):
             result["canonical_identity_id"] = str(identity["_id"])
         return result
 
@@ -80,6 +83,9 @@ class RankingIdentityEvidenceService:
         if not isinstance(documents, list):
             return _unknown("identity_evidence_read_failed")
         ids, witnesses = set(), []
+        historical_zones = set()
+        zone_without_gid = False
+        current_zone_missing = False
         incomplete = False
         start, end = history_window(scope, anchor)
         for document in documents:
@@ -117,7 +123,21 @@ class RankingIdentityEvidenceService:
                         ids.add(detail_gid)
                     if (detail_player.get("zone") not in (None, "")
                             and str(detail_player["zone"]).strip() != locator["zone"]):
-                        raise HistoryEvidenceError("identity_zone_unverified")
+                        historical_zones.add(str(detail_player["zone"]).strip())
+                        if detail_gid is None:
+                            # A uniquely connected replay G can identify this
+                            # visible target, even when detail omits that G.
+                            connected = False
+                            for candidate in players:
+                                candidate_gid = player_global_id(candidate, replay=True)
+                                if candidate_gid is None:
+                                    continue
+                                connection = connect_replay_player(
+                                    detail, candidate, candidate_gid, allow_incomplete=True)
+                                if connection and connection[1] is detail_player:
+                                    ids.add(candidate_gid)
+                                    connected = True
+                            zone_without_gid = zone_without_gid or not connected
             matched = [p for p in players if numeric_id(p.get("role_id")) == locator["role_id"]]
             if sum(player_locator(p)[0] == locator["server"] for p in matched) > 1:
                 raise HistoryEvidenceError("evidence_conflict")
@@ -142,24 +162,33 @@ class RankingIdentityEvidenceService:
                     ids.add(detail_gid)
                 zones = {str(value).strip() for value in (player.get("zone"), detail_player.get("zone"))
                          if value not in (None, "")}
+                if len(zones) > 1:
+                    raise HistoryEvidenceError("evidence_conflict")
                 if zones and zones != {locator["zone"]}:
-                    raise HistoryEvidenceError("identity_zone_unverified")
+                    historical_zones.update(zones)
+                    zone_without_gid = zone_without_gid or gid is None and detail_gid is None
                 if gid is None:
                     incomplete = True
                     continue
                 if complete and zones != {locator["zone"]}:
-                    raise HistoryEvidenceError("identity_zone_unverified")
+                    current_zone_missing = current_zone_missing or not zones
+                    continue
                 if complete and name == locator["name"]:
                     connect_replay_player(detail, player, gid)
                     witnesses.append((gid, document.get("match_id")))
         if len(ids) > 1:
             return _unknown("identity_ambiguous")
+        if zone_without_gid or current_zone_missing:
+            return _unknown("identity_zone_unverified")
         if not witnesses:
+            if historical_zones:
+                return _unknown("identity_zone_unverified")
             return _unknown("evidence_incomplete" if incomplete else "identity_unresolved")
         gid = witnesses[0][0]
         return self._verified(member, identity, locator, scope, anchor, gid, "local_replay_locator",
             [mid for witness_gid, mid in witnesses if witness_gid == gid],
-            observation.get("observed_from"), observation.get("observed_to"), observation.get("fingerprint"))
+            observation.get("observed_from"), observation.get("observed_to"), observation.get("fingerprint"),
+            {"classification_only": True} if historical_zones else None)
 
     async def resolve(self, member, identity, scope, anchor, allow_remote=False, request_context=None):
         try:

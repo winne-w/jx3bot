@@ -84,8 +84,56 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.lookup()
         self.personal.resolve.assert_awaited_once()
 
-    async def test_known_numeric_identity_conflict_cannot_be_replaced(self):
+    async def test_original_numeric_identity_cannot_be_replaced(self):
         self.member["global_id"] = "456"
+        self.raw["personInfo"]["globalId"] = "456"
+        await self.lookup()
+        self.personal.resolve.assert_not_awaited()
+
+    async def test_profile_numeric_id_does_not_revoke_independent_original_source(self):
+        self.member.update(global_id="456", display_identity_id="profile-only")
+        self.old_result.update(global_id="456", display_identity_id="profile-only")
+        await self.lookup()
+        self.personal.resolve.assert_awaited_once()
+        original = self.personal.resolve.call_args.args[0]
+        self.assertNotIn("global_id", original)
+        self.assertNotIn("display_identity_id", original)
+        self.assertEqual(original["name"], self.member["name"])
+
+    async def test_real_personal_history_handles_missing_raw_id_and_borrowed_profile_id(self):
+        from tests.test_jjc_ranking_personal_accountless import accountless_row
+        from tests.test_jjc_ranking_personal_history import (
+            member, history_rows, SCOPE as PERSONAL_SCOPE, ANCHOR, NOW as PERSONAL_NOW)
+        from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
+        self.member, self.raw = member(), accountless_row()
+        self.member.update(game_role_id="", role_id="999", global_id="456")
+        self.raw["personInfo"]["gameRoleId"] = ""
+        self.anchor, self.policy = ANCHOR, KungfuPolicy(PERSONAL_SCOPE)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
+        request = AsyncMock(return_value={"code": 0, "data": history_rows()})
+        weapon = SimpleNamespace(read_self_weapon=AsyncMock(side_effect=AssertionError("no weapon read")))
+        personal = RankingPersonalHistoryService(weapon, request, clock=lambda: PERSONAL_NOW)
+        self.service = replace(self.service, personal_history_service=personal)
+        result = await self.lookup()
+        self.assertTrue(result["found"])
+        self.assertEqual(result["kungfu"], "灵素")
+        self.assertIsNone(result["game_role_id"])
+        self.assertNotIn("global_id", result)
+        self.assertEqual(request.await_count, 2)
+        weapon.read_self_weapon.assert_not_awaited()
+
+    async def test_final_local_conflicts_and_incomplete_scans_stop_independent_queries(self):
+        for reason in ("identity_ambiguous", "identity_conflict", "evidence_conflict",
+                       "candidate_scan_incomplete", "identity_evidence_timeout",
+                       "identity_evidence_read_failed", "local_history_read_failed", None):
+            with self.subTest(reason=reason):
+                self.old_result["kungfu_unknown_reason"] = reason
+                await self.lookup()
+                self.personal.resolve.assert_not_awaited()
+
+    async def test_profile_id_is_not_removed_after_non_whitelisted_local_failure(self):
+        self.member["global_id"] = "456"
+        self.old_result.update(global_id="456", kungfu_unknown_reason="invalid_indicator")
         await self.lookup()
         self.personal.resolve.assert_not_awaited()
 
@@ -123,7 +171,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             make_personal_member, member, raw_row, SCOPE as PERSONAL_SCOPE, ANCHOR)
         self.member, self.raw = member(), raw_row()
         self.anchor, self.policy = ANCHOR, KungfuPolicy(PERSONAL_SCOPE)
-        self.old_result = dict(self.member, found=False, kungfu=None)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
         self.personal.resolve.return_value = dict(make_personal_member(), status="ok")
         result = await self.lookup()
         self.assertTrue(result["found"])
@@ -139,7 +187,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             make_personal_member, member, raw_row, SCOPE as PERSONAL_SCOPE, ANCHOR)
         self.member, self.raw = member(), raw_row()
         self.anchor, self.policy = ANCHOR + 1, KungfuPolicy(PERSONAL_SCOPE)
-        self.old_result = dict(self.member, found=False, kungfu=None)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
         self.personal.resolve.return_value = dict(make_personal_member(), status="ok")
         self.assertFalse((await self.lookup())["found"])
 
@@ -148,7 +196,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             make_personal_member, member, raw_row, SCOPE as PERSONAL_SCOPE, ANCHOR)
         self.member, self.raw = member(), raw_row()
         self.anchor, self.policy = ANCHOR, KungfuPolicy(PERSONAL_SCOPE)
-        self.old_result = dict(self.member, found=False, kungfu=None)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
         expected = dict(make_personal_member(), status="ok")
         observed = datetime(2030, 1, 1, tzinfo=timezone.utc)
         current = {"_id": ObjectId(), "identity_key": "game:fixture-zone:101",
@@ -239,7 +287,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             clock=lambda: NOW, deadline_seconds=.5)
         self.service = replace(self.service, personal_history_service=personal)
         self.member, self.raw, self.anchor, self.policy = member(), raw_row(), ANCHOR, KungfuPolicy(scope)
-        self.old_result = dict(self.member, found=False, kungfu=None)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
         first = await self.lookup()
         self.assertEqual(1, personal.request.await_count, first)
         self.assertFalse(self.context.get("personal_history_stopped", False))
@@ -277,7 +325,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(equipment.close)
         service = replace(self.service, personal_history_service=personal, equipment_service=equipment,
             kungfu_policy=KungfuPolicy(scope), kungfu_healer_list=["灵素"], kungfu_dps_list=[])
-        unresolved = dict(member(), found=False, kungfu=None, kungfu_freshness="unknown")
+        unresolved = dict(member(), found=False, kungfu=None, kungfu_freshness="unknown", kungfu_unknown_reason="identity_unresolved")
         resolved = {"members": [unresolved], "identities": [None], "refresh_degraded": False,
                     "kungfu_cache_scope": scope}
         async def old(*args, **kwargs):

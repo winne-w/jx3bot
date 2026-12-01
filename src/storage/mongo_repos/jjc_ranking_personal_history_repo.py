@@ -26,7 +26,8 @@ PERSONAL_PROJECTION["data.replay.data.season_id"] = 1
 for _side in ("team1", "team2"):
     for _field in ("person_id", "mmr", "equipment_snapshot_hash"):
         PERSONAL_PROJECTION["data.detail." + _side + ".players_info." + _field] = 1
-_REASONS = frozenset(("personal_weapon_invalid_history", "personal_weapon_match_missing",
+_REASONS = frozenset(("personal_weapon_invalid_history", "personal_weapon_account_missing",
+    "personal_weapon_match_missing",
     "personal_weapon_match_ambiguous", "personal_weapon_mode_conflict", "personal_weapon_match_conflict",
     "personal_weapon_season_conflict", "personal_weapon_time_conflict", "personal_weapon_winner_conflict",
     "personal_weapon_target_missing", "personal_weapon_target_ambiguous", "personal_weapon_kungfu_conflict",
@@ -75,6 +76,8 @@ class JjcRankingPersonalHistoryRepo:
                     or type(latest.get("kungfu_id")) is not int or latest["kungfu_id"] not in KUNGFU_BY_ID
                     or type(latest.get("total_mmr")) is not int or latest["total_mmr"] < 0):
                 raise ValueError("personal_weapon_invalid_history")
+            if provenance["person_id"] is None:
+                raise ValueError("personal_weapon_account_missing")
             db = self.db if self.db is not None else get_db()
             rows = await self._read(db.jjc_match_detail, {"match_id": latest["match_id"]}, PERSONAL_PROJECTION)
             observed["match"] = rows
