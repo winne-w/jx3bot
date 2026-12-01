@@ -1,0 +1,11 @@
+# 测试口径
+
+按照tasks.md的Validation and Acceptance执行。新增测试先由子agent编写，主agent运行两Python与隔离Mongo并记录结果；review子agent只做静态阅读。先执行缺陷及缓存/scope屏障测试，再扩大相关回归；新失败修复后重新review/测试。
+
+1000人采用受控时钟和事件屏障，执行真实编排，明确每组oracle；不等待3小时、不模拟全员成功。旧测试的现有基线失败要在未修改基线独立复现，不作本次通过。生产组合和上线只读验收另记录，旧711快照不重建。
+
+Python3.13最终扩大666项通过，无skip；含真实隔离Mongo及1000人回放。唯一排除为架构存量断言test_storage_does_not_import_services：在未改main024两Python独立复现，旧personal repo导入service不由本轮引入，单列P3，不改原测试或假报通过。
+
+Python3.9同组验证中旧恢复模块30ms期限用例R29需要进一步核对运行时序，其余通过；当前不声明完整3.9通过，定位结果后补充。早期两personal fixture scope失败已修动态policy并由独立review闭环。外部作者runner曾缺__main__导致spawn重复启动，已修外部runner后Mongo竞争组通过，未改产品代码。
+
+运行证据在workspace私有诊断目录，测试运行于独立/tmp候选副本、仅本地27029随机测试库。生产组合/发布验收尚待完成。

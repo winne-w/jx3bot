@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, Optional, Union
 from nonebot import logger
 
 from src.domain.role_name import strip_server_suffix
+from src.domain.role_identity import ranking_identity_binding, same_identity_value
 from src.infra.tuilan_kungfu_client import KungfuQueryError
 from src.services.jx3.jjc_kungfu_classifier import select_kungfu
 from src.services.jx3.jjc_kungfu_meta import get_jjc_kungfu_catalog
@@ -17,6 +18,7 @@ from src.storage.mongo_repos.jjc_kungfu_refresh_repo import QueueIntegrityError
 
 _LOCATOR_FIELDS = ("server", "name", "zone", "game_role_id", "role_id", "global_id", "global_role_id")
 _LEASE_SECONDS = 90
+_RANKING_READ_TIMEOUT_SECONDS = 3
 
 
 def _same_recovery_value(value: Any, expected: Any, field: Optional[str] = None) -> bool:
@@ -315,6 +317,7 @@ class JjcKungfuRefreshService:
 
     async def query_now_outcome(
         self, identity: Dict[str, Any], *, raise_integrity_errors: bool = False,
+        ranking_policy: Optional[KungfuPolicy] = None, allow_cache_reuse: bool = False,
     ) -> Dict[str, Any]:
         """Preserve the failure kind across reservation, query and publication.
 
@@ -322,8 +325,53 @@ class JjcKungfuRefreshService:
         An upstream failure can permit read-only fallback; an identity, queue
         integrity or unconfirmed publication failure cannot be treated as one.
         """
+        if (type(allow_cache_reuse) is not bool
+                or (allow_cache_reuse and ranking_policy is None)
+                or (ranking_policy is not None and not isinstance(ranking_policy, KungfuPolicy))):
+            raise ValueError("cache reuse requires an explicit ranking policy")
+        initial_binding = ranking_identity_binding(identity) if ranking_policy is not None else None
         async with self._execution_position():
             identity_id = identity.get("_id")
+            if ranking_policy is not None:
+                # This read is before reservation: the later role lease cannot
+                # bound it, and cancellation must leave the queue untouched.
+                try:
+                    current_policy = self._policy()
+                except Exception:
+                    return self._direct_outcome("scope_changed", "scope_unavailable", identity=identity)
+                if not same_identity_value(current_policy.scope, ranking_policy.scope):
+                    return self._direct_outcome("scope_changed", "scope_changed", identity=identity)
+                try:
+                    current = await asyncio.wait_for(
+                        self.identity_repo.get_by_id(identity_id), _RANKING_READ_TIMEOUT_SECONDS)
+                except asyncio.TimeoutError:
+                    return self._direct_outcome("identity_read_failed", "identity_read_timeout", identity=identity)
+                except Exception:
+                    return self._direct_outcome("identity_read_failed", "identity_read_failed", identity=identity)
+                try:
+                    current_policy = self._policy()
+                except Exception:
+                    return self._direct_outcome("scope_changed", "scope_unavailable", identity=identity)
+                if not same_identity_value(current_policy.scope, ranking_policy.scope):
+                    return self._direct_outcome("scope_changed", "scope_changed", identity=identity)
+                if not isinstance(current, dict):
+                    reason = "identity_missing" if current is None else "identity_read_failed"
+                    return self._direct_outcome("identity_read_failed", reason, identity=identity)
+                if not same_identity_value(ranking_identity_binding(current), initial_binding):
+                    return self._direct_outcome("identity_changed", "identity_changed", identity=identity)
+                identity = current
+                if allow_cache_reuse:
+                    cached = identity.get("jjc_kungfu")
+                    status = ranking_policy.evaluate(cached, self.clock(), valid_names=self._canonical_ids)
+                    if (status["freshness"] != "unknown"
+                            and self._canonical_ids.get(cached["name"]) == cached["kungfu_id"]):
+                        cached = deepcopy(cached)
+                        cached.pop("display_packet", None)
+                        cached.pop("display_attempt", None)
+                        outcome = self._direct_outcome("success", None, result=cached, identity=identity)
+                        outcome.update(acquisition="cache", scope=deepcopy(ranking_policy.scope),
+                                       locator_after=deepcopy(_locator(identity)))
+                        return outcome
             if "jjc_kungfu" in identity:
                 old = identity["jjc_kungfu"]
                 if not isinstance(old, dict) or not positive_integer(old.get("publish_version")):
@@ -334,7 +382,7 @@ class JjcKungfuRefreshService:
                 logger.warning("JJC direct kungfu query skipped: identity_id={} code=upstream_cooldown", identity_id)
                 return self._direct_outcome("cooldown", "upstream_cooldown", identity=identity)
             try:
-                policy = self._policy()
+                policy = current_policy if ranking_policy is not None else self._policy()
                 await self.queue_repo.register([identity], policy.scope, self.clock(),
                                                track_seconds=policy.track_seconds)
                 task = await self.queue_repo.claim_identity(identity_id, policy.scope, self.clock(),

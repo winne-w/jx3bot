@@ -1,6 +1,8 @@
 import copy
+import asyncio
 from contextlib import ExitStack
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -225,6 +227,62 @@ class RankingVerifiedFallbackIntegrationTests(unittest.IsolatedAsyncioTestCase):
         result = await self.lookup()
         self.assertFalse(result["found"])
         self.assertEqual(result["kungfu_unknown_reason"], "identity_changed")
+
+    async def test_observation_updates_during_real_local_vote_keep_historical_result(self):
+        observed = datetime(2030, 1, 1, tzinfo=timezone.utc)
+        self.identity.update(global_role_id_refresh_source="indicator_replay_verified",
+                             global_role_id_refreshed_at=observed, role_info_source="indicator")
+        history = self.real_local_history()
+        observation = copy.deepcopy(history.read_recent_wins.return_value)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def blocked(*args):
+            entered.set()
+            await release.wait()
+            return observation
+        history.read_recent_wins.side_effect = blocked
+        with patch("src.services.jx3.jjc_ranking.time.time", return_value=NOW):
+            pending = asyncio.create_task(self.lookup())
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                self.identity.update(updated_at=observed + timedelta(seconds=1),
+                    profile_observed_at=NOW, role_info_updated_at=NOW,
+                    role_info_observed_match_time=int(NOW),
+                    global_role_id_refreshed_at=observed + timedelta(seconds=1))
+            finally:
+                release.set()
+            result = await asyncio.wait_for(pending, 2)
+        self.assertTrue(result["found"])
+        self.assertEqual(result["kungfu_freshness"], "local_history")
+        self.assertEqual(result["kungfu_history_evidence"]["winning_count"], 3)
+        self.assertTrue(result["ranking_identity_evidence"]["read_only"])
+        self.assertIsNone(result["kungfu_verified_at"])
+        self.assertIsNone(result["kungfu_publish_version"])
+        history.read_recent_wins.assert_awaited_once_with("456", SCOPE, NOW)
+        self.direct.query_now_outcome.assert_awaited_once()
+
+    async def test_identity_read_error_after_local_vote_is_not_identity_changed(self):
+        history = self.real_local_history()
+        observation = copy.deepcopy(history.read_recent_wins.return_value)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def blocked(*args):
+            entered.set()
+            await release.wait()
+            return observation
+        history.read_recent_wins.side_effect = blocked
+        pending = asyncio.create_task(self.lookup())
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            self.identities.get_by_id.side_effect = OSError("fixture identity read unavailable")
+        finally:
+            release.set()
+        result = await asyncio.wait_for(pending, 2)
+        self.assertFalse(result["found"])
+        self.assertEqual(result["kungfu_freshness"], "unknown")
+        self.assertEqual(result["kungfu_unknown_reason"], "identity_read_failed")
+        self.assertNotEqual(result["kungfu_unknown_reason"], "identity_changed")
+        history.read_recent_wins.assert_awaited_once()
+        self.links.resolve.assert_awaited_once()
+        self.direct.query_now_outcome.assert_awaited_once()
 
     def ranking(self, **metadata):
         return {"cache_time": NOW, "data": [{"personInfo": {

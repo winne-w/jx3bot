@@ -8,6 +8,8 @@
 
 ## Active OpenSpec
 
+- `../../openspec/changes/jjc-ranking-semantic-identity-guard/tasks.md`: 排名身份观察时间误判与排名专用缓存复用；三路方案复核完成，编码、测试、独立对抗review及生产发布按授权推进。
+
 - `../../openspec/changes/jjc-ranking-personal-history-self-only/tasks.md`: 已批准原榜SK01本人history分类及仅本人武器，隐藏队友；实现、测试、独立review、上线与后续PR跟踪。
 
 - `../../openspec/changes/jjc-ranking-payload-performance/tasks.md`: 已授权的排名bootstrap/条件轮询/有界缓存优化，测试review及补丁发布跟踪。
