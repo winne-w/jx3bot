@@ -4,8 +4,12 @@
 
 1000人采用受控时钟和事件屏障，执行真实编排，明确每组oracle；不等待3小时、不模拟全员成功。旧测试的现有基线失败要在未修改基线独立复现，不作本次通过。生产组合和上线只读验收另记录，旧711快照不重建。
 
-Python3.13最终扩大666项通过，无skip；含真实隔离Mongo及1000人回放。唯一排除为架构存量断言test_storage_does_not_import_services：在未改main024两Python独立复现，旧personal repo导入service不由本轮引入，单列P3，不改原测试或假报通过。
+Python3.9.25与3.13.2各644主组+22恢复组，共666项通过，无skip；含真实隔离Mongo及1000人回放。唯一排除为架构存量断言test_storage_does_not_import_services：在未改main024两Python独立复现，旧personal repo导入service不由本轮引入，单列P3，不改原测试或假报通过。
 
-Python3.9同组验证中旧恢复模块30ms期限用例R29需要进一步核对运行时序，其余通过；当前不声明完整3.9通过，定位结果后补充。早期两personal fixture scope失败已修动态policy并由独立review闭环。外部作者runner曾缺__main__导致spawn重复启动，已修外部runner后Mongo竞争组通过，未改产品代码。
+旧恢复R29的30ms期限在NTFS/debug运行下可在进入fake HTTP前耗尽；baseline/candidate相关源码及测试hash一致，独立/tmp实验18次通过。最终22项恢复组在独立进程执行，保留全部断言及期限，不排除R29；扩大同进程失败的唯一根因未完全证明，不声称已修旧恢复模块。早期两personal fixture scope失败已修动态policy并由独立review闭环。外部作者runner曾缺__main__导致spawn重复启动，已修外部runner后Mongo竞争组通过，未改产品代码。
 
-运行证据在workspace私有诊断目录，测试运行于独立/tmp候选副本、仅本地27029随机测试库。生产组合/发布验收尚待完成。
+生产Python3.9.9以当前生产全部src/config加精确三文件补丁组合验证438项：427通过、11环境跳过。旧cache fixture明确隔离identity/fallback/equipment可选开关后通过，原断言不删；新版semantic仍开启identity/fallback，装备另由专属integration覆盖，R3独立复核闭环。
+
+1000人确定性回放：422初始cache+578miss；后台100人补好cache后复用，200人在HTTP期间仅metadata变化仍live成功，100真实冲突及178上游失败保持未知。最终cache522/live200/unknown278；后台claim100、前台claim378，保留全部1000名次及五态守恒。该fixture数字不是线上可恢复人数预测。
+
+运行证据在workspace私有诊断目录，测试运行于独立/tmp候选副本、仅本地27029随机测试库；两个Python均编译三个源文件通过。生产安装后十角色真实只读cache分支成功、零外呼；完整发布及HTTP/QQ/worker、旧榜守卫见acceptance.md。

@@ -12,9 +12,10 @@ This execution plan is a living document and must be kept up to date according t
 - [x] 三个子agent复审V2；补充锁外cache早返的scope前后核对。
 - [x] 子agent先编写语义/刷新测试，完成domain/refresh实现；主agent完成ranking编排。
 - [x] 代码完成后独立功能、安全、并发对抗review，修复并复评至无本轮阻断项。
-- [ ] Python3.9/3.13定向/扩大回归、1000人回放及隔离Mongo，失败修复后重审。
-- [ ] 生产基线+精确补丁组合验证、配置/旧榜守卫和只读候选验收。
-- [ ] 精确allowlist发布、HTTP/QQ/4worker健康验收、归档与创建PR。
+- [x] Python3.9/3.13定向/扩大回归、1000人回放及隔离Mongo，失败修复后重审。
+- [x] 生产基线+精确补丁组合验证、配置/旧榜守卫和只读候选验收。
+- [x] 精确allowlist发布、HTTP/QQ/4worker健康验收。
+- [ ] 归档与创建PR。
 
 ## Surprises & Discoveries
 
@@ -26,7 +27,7 @@ V1混淆身份与观察时间，且没有完整说明初始binding、cache=0、s
 
 ## Outcomes & Retrospective
 
-待实现、review及验收后填真实结果；不预填测试通过、上线或恢复人数。
+业务3f18578和测试fixture dac51a2完成，dac51a2已于2026-12-01 11:34+08上线三文件精确补丁。两Python各666通过，生产组合427通过/11环境跳过；独立三路review及增量R2/R3闭环，安装后10个真实只读cache探针、HTTP/QQ/4worker与旧711榜/原始对局/配置守卫通过。PR与归档待最后补记；没有重算旧榜或新增上游并发。
 
 ## Context and Orientation
 

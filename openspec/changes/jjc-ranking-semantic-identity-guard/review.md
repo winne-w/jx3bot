@@ -6,7 +6,7 @@
 
 三路方案R2复核已闭环R1–R6；补充锁外cache早返的scope读前后校验后，无方案阻断，进入tasks。实现后由未参与业务编码的身份安全、并发、功能三路静态对抗review覆盖完整diff及受影响链：三个业务文件无确证本轮阻断。功能审查发现personal测试固定policy的fixture回归，与作者实际测试相互印证；已改成动态lambda跟随场景policy，R2复评闭环，原断言未删。随后补7项local/personal后验、scope/取消、缓存v7/v8屏障，也完成独立增量复核。
 
-私有独立报告为workspace `_diagnostics/2026-12-01-semantic-guard-delivery/design-*-r2.md`及`code-security-r1.md`、`code-concurrency-r1.md`、`code-functional-r1.md`和`code-functional-r2.md`，含各自范围、指纹、逐约束/Spec/五项与未运行证据限制。仅报告摘要提交仓库，私有日志/配置不提交。本轮不获取GitLab规则或声明Harness CLEAR。
+私有独立报告为workspace `_diagnostics/2026-12-01-semantic-guard-delivery/design-*-r2.md`及`code-security-r1.md`、`code-concurrency-r1.md`、`code-functional-r1.md`至`code-functional-r3.md`，含各自范围、指纹、逐约束/Spec/五项与未运行证据限制。R3复核旧cache fixture独立关闭三可选功能，原断言未改，新版身份/兜底测试仍启用；三个业务源hash一直保持。仅报告摘要提交仓库，私有日志/配置不提交。本轮不获取GitLab规则或声明Harness CLEAR。
 
 扩大回归发现旧personal repo导入service的架构断言，在未修改main024两Python独立复现，单列P3，本轮不扩修。实际执行及生产验收按test-plan/acceptance记录，静态无阻断不冒充测试或上线通过。
 
