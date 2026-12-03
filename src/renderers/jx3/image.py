@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 from jinja2 import Environment
-from nonebot.adapters.onebot.v11 import Message, MessageSegment
 from nonebot import logger
 
+from src.infra.qq_compat import build_bot_message, get_user_id, safe_bot_send
 from src.infra.screenshot import jietu
 
 
@@ -40,13 +40,15 @@ async def send_image(
     at_user: bool = False,
     prefix: str | None = None,
 ) -> None:
-    message = Message()
-    if at_user and getattr(event, "user_id", None):
-        message += MessageSegment.at(event.user_id)
-    if prefix:
-        message += Message(prefix)
-    message += MessageSegment.image(image_bytes)
-    await bot.send(event, message)
+    uid = get_user_id(event) if at_user else None
+    message = build_bot_message(
+        bot,
+        text=prefix or "",
+        image=image_bytes,
+        user_id=uid or None,
+        at_user=bool(at_user and uid),
+    )
+    await safe_bot_send(bot, event, message)
 
 
 async def send_text(
@@ -56,11 +58,14 @@ async def send_text(
     *,
     at_user: bool = False,
 ) -> None:
-    message = Message()
-    if at_user and getattr(event, "user_id", None):
-        message += MessageSegment.at(event.user_id)
-    message += Message(text)
-    await bot.send(event, message)
+    uid = get_user_id(event) if at_user else None
+    message = build_bot_message(
+        bot,
+        text=text,
+        user_id=uid or None,
+        at_user=bool(at_user and uid),
+    )
+    await safe_bot_send(bot, event, message)
 
 
 async def render_and_send_template_image(

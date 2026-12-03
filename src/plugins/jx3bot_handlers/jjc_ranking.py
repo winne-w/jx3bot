@@ -6,7 +6,13 @@ import inspect
 from typing import Any, Awaitable, Callable, Optional
 
 from nonebot import logger
-from nonebot.adapters.onebot.v11 import Bot, Event
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
+
+from src.infra.qq_compat import safe_bot_send
 
 
 def register(
@@ -28,7 +34,7 @@ def register(
             if tag_tokens:
                 value = tag_tokens[0][4:]
                 if len(tag_tokens) != 1 or not re.fullmatch(r"[0-9]+", value) or int(value) <= 0:
-                    await bot.send(event, "tag 必须是正整数且只能指定一次，例如：竞技排名 tag=40")
+                    await safe_bot_send(bot, event, "tag 必须是正整数且只能指定一次，例如：竞技排名 tag=40")
                     return
                 tag = int(value)
             message_text_lower = message_text.lower()
@@ -41,26 +47,28 @@ def register(
                 mode_text = "拆分模式"
                 if use_cached_kungfu:
                     mode_text += "，优先使用缓存心法"
-                await bot.send(event, f"正在统计竞技场心法排名（{mode_text}），请稍候...")
+                await safe_bot_send(bot, event, f"正在统计竞技场心法排名（{mode_text}），请稍候...")
             elif use_cached_kungfu:
-                await bot.send(event, "正在统计竞技场心法排名（优先使用缓存心法），请稍候...")
+                await safe_bot_send(bot, event, "正在统计竞技场心法排名（优先使用缓存心法），请稍候...")
             else:
-                await bot.send(event, "正在统计竞技场心法排名，请稍候...")
+                await safe_bot_send(bot, event, "正在统计竞技场心法排名，请稍候...")
 
             ranking_result = await query_jjc_ranking(tag=tag) if tag is not None else await query_jjc_ranking()
             if ranking_result is None:
-                await bot.send(event, "获取竞技场排行榜数据失败：返回数据为空")
+                await safe_bot_send(bot, event, "获取竞技场排行榜数据失败：返回数据为空")
                 return
 
             if ranking_result.get("error"):
-                await bot.send(
+                await safe_bot_send(
+                    bot,
                     event,
                     f"获取竞技场排行榜数据失败：{ranking_result.get('message', '未知错误')}",
                 )
                 return
 
             if ranking_result.get("code") != 0:
-                await bot.send(
+                await safe_bot_send(
+                    bot,
                     event,
                     f"获取竞技场排行榜数据失败：API返回错误码 {ranking_result.get('code')}",
                 )
@@ -79,11 +87,12 @@ def register(
                 use_cached_kungfu=use_cached_kungfu,
             )
             if result is None:
-                await bot.send(event, "获取心法分布数据失败：返回数据为空")
+                await safe_bot_send(bot, event, "获取心法分布数据失败：返回数据为空")
                 return
 
             if result.get("error"):
-                await bot.send(
+                await safe_bot_send(
+                    bot,
                     event,
                     f"获取心法分布数据失败：{result.get('message', '未知错误')}",
                 )
@@ -91,7 +100,7 @@ def register(
 
             stats = result.get("kungfu_statistics", {})
             if not stats:
-                await bot.send(event, "心法统计数据为空，无法生成统计图片")
+                await safe_bot_send(bot, event, "心法统计数据为空，无法生成统计图片")
                 return
 
             if any(key in result for key in ("kungfu_cache_scope", "refresh_degraded", "_sync_request", "equipment_view")):
@@ -118,7 +127,7 @@ def register(
                     end = min(start + chunk_size, total_lines)
                     chunk_header = f"竞技场心法排名（第{start + 1}-{end}名）"
                     chunk_message = "\n".join(ranking_kungfu_lines[start:end])
-                    await bot.send(event, f"{chunk_header}\n{chunk_message}")
+                    await safe_bot_send(bot, event, f"{chunk_header}\n{chunk_message}")
             elif missing_kungfu_lines:
                 chunk_size = 100
                 total_lines = len(missing_kungfu_lines)
@@ -126,8 +135,8 @@ def register(
                     end = min(start + chunk_size, total_lines)
                     chunk_header = f"未查询到心法的角色（共{total_lines}人，第{start + 1}-{end}名）"
                     chunk_message = "\n".join(missing_kungfu_lines[start:end])
-                    await bot.send(event, f"{chunk_header}\n{chunk_message}")
+                    await safe_bot_send(bot, event, f"{chunk_header}\n{chunk_message}")
 
         except Exception as exc:
             logger.exception("战绩排名统计详细错误")
-            await bot.send(event, f"战绩排名统计失败：{str(exc)}")
+            await safe_bot_send(bot, event, f"战绩排名统计失败：{str(exc)}")

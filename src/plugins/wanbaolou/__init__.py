@@ -1,17 +1,34 @@
+from __future__ import annotations
+
 from src.infra.group_delivery import send_group_msg
+from src.infra.qq_compat import (
+    build_bot_message,
+    get_adapter_label,
+    get_connected_bots,
+    get_group_id,
+    get_user_id,
+    normalize_group_id_for_bot,
+    safe_bot_send,
+    select_bot_for_group,
+    select_bot_for_user,
+    send_private_message_compat,
+)
 from typing import Dict, Any, List, Optional, Annotated
 import asyncio
-from nonebot import get_driver, on_regex, require,on_command
-from nonebot.adapters.onebot.v11 import Bot, Event, Message, MessageSegment
+from nonebot import get_driver, on_regex, require, on_command
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
 from nonebot.plugin import PluginMetadata
 from nonebot.params import RegexGroup
 from nonebot.exception import FinishedException
 from nonebot.log import logger
 from nonebot.rule import Rule
 import time
-from nonebot.log import logger
 from nonebot.matcher import Matcher
-from jinja2 import Environment, FileSystemLoader, Template
+from jinja2 import Environment, FileSystemLoader
 from src.plugins.wanbaolou.api import api, JX3TradeAPI, search_jx3_appearances
 from src.plugins.wanbaolou.config import config
 from src.plugins.wanbaolou.utils import format_time_string, save_image_cache
@@ -152,10 +169,9 @@ async def _():
 
 # 定期检查超时会话的函数
 async def check_timeouts():
-    if not _bot:
+    bots = get_connected_bots()
+    if not bots and _bot is None:
         return
-
-    from nonebot.adapters.onebot.v11 import MessageSegment
 
     current_time = time.time()
 
@@ -179,6 +195,27 @@ async def check_timeouts():
             # 自动选择第一个结果
             try:
                 results = data["results"]
+                group_id = data.get("group_id")
+                preferred_bot_id = data.get("bot_id")
+                adapter_hint = data.get("adapter")
+                if group_id:
+                    target_bot = select_bot_for_group(
+                        group_id,
+                        preferred_bot_id=preferred_bot_id,
+                        adapter_hint=adapter_hint,
+                        bots=bots,
+                    ) or _bot
+                else:
+                    target_bot = select_bot_for_user(
+                        user_id,
+                        preferred_bot_id=preferred_bot_id,
+                        adapter_hint=adapter_hint,
+                        bots=bots,
+                    ) or _bot
+
+                if target_bot is None:
+                    continue
+
                 if results and len(results) > 0:
                     # 处理前再次检查会话是否存在
                     if user_id not in SEARCH_RESULTS:
@@ -187,7 +224,6 @@ async def check_timeouts():
 
                     selected = results[0]  # 选择第一项
                     name = selected['name']
-                    group_id = data.get("group_id")
 
                     # 直接查询物品信息并生成图片
                     logger.info(f"已为用户 {user_id} 自动选择第一个搜索结果: {name}")
@@ -230,27 +266,41 @@ async def check_timeouts():
 
                     # 发送消息
                     if group_id:
-                        await send_group_msg(_bot,
-                            group_id=group_id,
-                            message=MessageSegment.at(user_id) + "查询结果\n" + MessageSegment.image(image_bytes)
+                        await send_group_msg(
+                            target_bot,
+                            group_id=normalize_group_id_for_bot(target_bot, group_id),
+                            message=build_bot_message(
+                                target_bot,
+                                text="查询结果\n",
+                                image=image_bytes,
+                                user_id=user_id,
+                                at_user=True,
+                            ),
                         )
                     else:
-                        await _bot.send_private_msg(
-                            user_id=int(user_id),
-                            message="查询结果\n" + MessageSegment.image(image_bytes)
+                        await send_private_message_compat(
+                            target_bot,
+                            user_id,
+                            build_bot_message(target_bot, text="查询结果\n", image=image_bytes),
                         )
                 else:
                     # 没有结果，仅通知超时
-                    group_id = data.get("group_id")
                     if group_id:
-                        await send_group_msg(_bot,
-                            group_id=group_id,
-                            message=MessageSegment.at(user_id) + "外观搜索会话已超时，请重新搜索"
+                        await send_group_msg(
+                            target_bot,
+                            group_id=normalize_group_id_for_bot(target_bot, group_id),
+                            message=build_bot_message(
+                                target_bot,
+                                text="外观搜索会话已超时，请重新搜索",
+                                user_id=user_id,
+                                at_user=True,
+                            ),
                         )
                     else:
-                        await _bot.send_private_msg(
-                            user_id=int(user_id),
-                            message="外观搜索会话已超时，请重新搜索"
+                        await send_private_message_compat(
+                            target_bot,
+                            user_id,
+                            "外观搜索会话已超时，请重新搜索",
                         )
             except Exception as e:
                 logger.error(f"自动选择/超时通知失败: {str(e)}")
@@ -263,7 +313,7 @@ async def check_timeouts():
 
 
 # 外观搜索命令
-search_cmd = on_regex(r"^(外观|物价)\s+(.+)$", priority=5, block=True)
+search_cmd = on_regex(r"^\s*/?(外观|物价)\s+(.+)$", priority=5, block=True)
 
 
 @search_cmd.handle()
@@ -271,7 +321,7 @@ async def handle_search(bot: Bot, event: Event, matcher: Matcher, matched: Annot
     """处理外观搜索命令"""
     # matched[0]是命令类型(外观或物价)，matched[1]是实际关键词
     keyword = matched[1].strip()  # 正确获取关键词
-    user_id = str(event.user_id)
+    user_id = get_user_id(event)
 
     # 清除之前的通知记录
     if user_id in NOTIFIED_USERS:
@@ -288,9 +338,9 @@ async def handle_search(bot: Bot, event: Event, matcher: Matcher, matched: Annot
         return
 
     try:
-        print(f"[cmd] start search keyword='{keyword}'")
+        logger.debug(f"[cmd] start search keyword='{keyword}'")
         results = await search_appearance(keyword)
-        print(f"[cmd] search done keyword='{keyword}', count={len(results) if results else 0}")
+        logger.debug(f"[cmd] search done keyword='{keyword}', count={len(results) if results else 0}")
 
         if not results:
             await matcher.finish(f"未找到与 '{keyword}' 相关的物品")
@@ -299,7 +349,7 @@ async def handle_search(bot: Bot, event: Event, matcher: Matcher, matched: Annot
         # 如果只有一个结果，直接执行查询
         if len(results) == 1:
             selected = results[0]
-            await bot.send(event, Message(f"正在为您查询,{selected['name']}"))
+            await safe_bot_send(bot, event, f"正在为您查询,{selected['name']}")
             logger.info(f"仅找到一个结果，自动查询: {selected['name']}")
             await process_appearance_query(bot, event, selected, is_auto=True)
             return
@@ -308,7 +358,9 @@ async def handle_search(bot: Bot, event: Event, matcher: Matcher, matched: Annot
         SEARCH_RESULTS[user_id] = {
             "results": results,
             "expiry_time": time.time() + SESSION_TIMEOUT,
-            "group_id": getattr(event, "group_id", None)  # 保存群组ID，如果有的话
+            "group_id": get_group_id(event),
+            "bot_id": str(getattr(bot, "self_id", "") or "") or None,
+            "adapter": get_adapter_label(bot),
         }
         logger.info(f"为用户 {user_id} 保存了 {len(results)} 个搜索结果")
 
@@ -321,7 +373,7 @@ async def handle_search(bot: Bot, event: Event, matcher: Matcher, matched: Annot
         reply += f"\n请在 {SESSION_TIMEOUT} 秒内回复数字选择"
         reply += f"超时将自动选择第一项: {results[0]['name']}"
 
-        await matcher.finish(Message(reply.strip()))
+        await matcher.finish(reply.strip())
 
     except FinishedException:
         # 由 matcher.finish 主动结束流程，直接抛出交给 NoneBot 处理
@@ -331,12 +383,9 @@ async def handle_search(bot: Bot, event: Event, matcher: Matcher, matched: Annot
         await matcher.finish("搜索出现异常，请稍后重试")
 
 
-
-
-# 数字选择正则匹配器
 # 数字选择正则匹配器
 async def _in_search_session(event: Event) -> bool:
-    user_id = str(getattr(event, "user_id", ""))
+    user_id = get_user_id(event)
     if not user_id:
         return False
 
@@ -352,14 +401,14 @@ async def _in_search_session(event: Event) -> bool:
     return True
 
 
-number_choice = on_regex(r"^(\d+)$", rule=Rule(_in_search_session))
+number_choice = on_regex(r"^\s*(\d+)\s*$", rule=Rule(_in_search_session))
 
 
 @number_choice.handle()
 async def handle_number_choice(bot: Bot, event: Event, matcher: Matcher,
                                matched: Annotated[tuple[str, ...], RegexGroup()]):
     """处理数字选择命令"""
-    user_id = str(event.user_id)
+    user_id = get_user_id(event)
     msg = matched[0]
 
     logger.info(f"接收到数字选择: {msg} 来自用户 {user_id}")
@@ -388,7 +437,11 @@ async def handle_number_choice(bot: Bot, event: Event, matcher: Matcher,
             selected = results[0]
             await process_appearance_query(bot, event, selected, is_auto=True)
         else:
-            await bot.send(event, MessageSegment.at(event.user_id) + Message("操作已超时，请重新输入外观关键词进行搜索"))
+            await safe_bot_send(
+                bot,
+                event,
+                build_bot_message(bot, text="操作已超时，请重新输入外观关键词进行搜索", user_id=user_id, at_user=True),
+            )
         return
 
     try:
@@ -397,15 +450,18 @@ async def handle_number_choice(bot: Bot, event: Event, matcher: Matcher,
         results = SEARCH_RESULTS[user_id]["results"]
         # 检查选择是否有效
         if number < 1 or number > len(results):
-            await bot.send(event, MessageSegment.at(event.user_id) + Message(f"请选择有效的序号 (1-{len(results)})"))
+            await safe_bot_send(
+                bot,
+                event,
+                build_bot_message(bot, text=f"请选择有效的序号 (1-{len(results)})", user_id=user_id, at_user=True),
+            )
             return
 
         # 获取选择的外观
         selected = results[number - 1]
         logger.info(f"用户 {user_id} 选择了外观: {selected['name']}，{selected['category']}")
         if selected['name']:
-            await bot.send(event, Message(f"正在为您查询,{selected['name']}"))
-
+            await safe_bot_send(bot, event, f"正在为您查询,{selected['name']}")
 
         # 处理查询
         await process_appearance_query(bot, event, selected)
@@ -414,16 +470,19 @@ async def handle_number_choice(bot: Bot, event: Event, matcher: Matcher,
         del SEARCH_RESULTS[user_id]
 
     except ValueError:
-        await bot.send(event, MessageSegment.at(event.user_id) + Message("请输入有效的数字"))
+        await safe_bot_send(
+            bot,
+            event,
+            build_bot_message(bot, text="请输入有效的数字", user_id=user_id, at_user=True),
+        )
     except Exception as e:
         logger.error(f"处理选择时出错: {str(e)}")
-
 
 
 async def process_appearance_query(bot: Bot, event: Event, selected: dict, is_auto=False):
     """处理外观查询，生成图片并发送"""
     mingcheng = item_name = selected['name']
-    user_id = str(event.user_id)
+    user_id = get_user_id(event)
 
     # 保存用户最近的查询，以便订阅功能使用
     USER_LAST_QUERY[user_id] = selected
@@ -470,11 +529,10 @@ async def process_appearance_query(bot: Bot, event: Event, selected: dict, is_au
     image_bytes = await jietu(html_content, 760, "ck")
 
     # 发送结果
-    await bot.send(
+    await safe_bot_send(
+        bot,
         event,
-        MessageSegment.at(event.user_id) +
-        Message("   查询结果") +
-        MessageSegment.image(image_bytes)
+        build_bot_message(bot, text="   查询结果", image=image_bytes, user_id=user_id, at_user=True),
     )
 
     # 记录日志
@@ -490,16 +548,22 @@ async def clear_user_query(user_id, delay):
         del USER_LAST_QUERY[user_id]
         logger.debug(f"已清除用户 {user_id} 的查询记录")
 
+
 # 在原始搜索函数中添加自动处理单个结果的逻辑
 async def search_appearances(bot: Bot, event: Event, keyword: str):
     """搜索外观并处理结果"""
     try:
+        user_id = get_user_id(event)
         # 搜索外观
         results = await search_jx3_appearances(keyword)
 
         # 处理搜索结果
         if not results or len(results.get('parsed_items', [])) == 0:
-            await bot.send(event, MessageSegment.at(event.user_id) + Message(f"未找到与 {keyword} 相关的物品"))
+            await safe_bot_send(
+                bot,
+                event,
+                build_bot_message(bot, text=f"未找到与 {keyword} 相关的物品", user_id=user_id, at_user=True),
+            )
             return
 
         items = results.get('parsed_items', [])
@@ -515,7 +579,6 @@ async def search_appearances(bot: Bot, event: Event, keyword: str):
             return
 
         # 多个结果，保存并让用户选择
-        user_id = str(event.user_id)
         # 将结果转换为用于显示的格式
         display_results = []
         for item in items:
@@ -528,7 +591,9 @@ async def search_appearances(bot: Bot, event: Event, keyword: str):
         SEARCH_RESULTS[user_id] = {
             'results': display_results,
             'expiry_time': time.time() + SEARCH_TIMEOUT,
-            'group_id': getattr(event, 'group_id', None)
+            'group_id': get_group_id(event),
+            'bot_id': str(getattr(bot, 'self_id', '') or '') or None,
+            'adapter': get_adapter_label(bot),
         }
 
         # 构建显示消息
@@ -537,18 +602,20 @@ async def search_appearances(bot: Bot, event: Event, keyword: str):
             reply += f"{i}. {item['name']} ({item['category']})\n"
         reply += "\n请回复数字选择要查询的外观"
 
-        await bot.send(event, MessageSegment.at(event.user_id) + Message(reply))
+        await safe_bot_send(
+            bot,
+            event,
+            build_bot_message(bot, text=reply, user_id=user_id, at_user=True),
+        )
 
     except Exception as e:
-        print(e)
+        logger.error(f"搜索外观异常: {e}")
 
 
-
-
-#订阅功能开始
+# 订阅功能开始
 # 添加价格订阅
 async def add_price_subscription(user_id: str, item_name: str, price_threshold: int,
-                                 group_id: Optional[int] = None) -> bool:
+                                 group_id: Optional[int | str] = None) -> bool:
     logger.info("用户 {} 订阅了 {} 的价格提醒，阈值: {}", user_id, item_name, price_threshold)
     return await _repo().add(user_id, item_name, price_threshold, group_id)
 
@@ -615,74 +682,89 @@ async def get_all_subscriptions(bot: Bot, event: Event):
             text=suijitext(),
         )
         image_bytes = await jietu(html_content, 760, "ck")
-        await suoyou_config_cmd.finish(MessageSegment.image(image_bytes))
+        await suoyou_config_cmd.finish(build_bot_message(bot, image=image_bytes))
     else:
         await suoyou_config_cmd.finish(message)
 
 
 # 订阅外观价格变动的命令
-subscribe_cmd = on_regex(r"^订阅\s+(\d+)$", priority=5, block=True)
+subscribe_cmd = on_regex(r"^\s*/?订阅\s+(\d+)\s*$", priority=5, block=True)
 
 
 @subscribe_cmd.handle()
 async def handle_subscribe(bot: Bot, event: Event, matcher: Matcher, matched: Annotated[tuple[str, ...], RegexGroup()]):
     """处理外观价格订阅命令"""
     price_threshold = matched[0].strip()
-    user_id = str(event.user_id)
+    user_id = get_user_id(event)
 
     logger.info(f"用户 {user_id} 尝试订阅价格提醒，阈值: {price_threshold}")
 
     # 检查用户是否最近查询过外观
     if user_id not in USER_LAST_QUERY:
-        await matcher.finish(MessageSegment.at(event.user_id) + Message("请先搜索并查询一个外观，然后再设置价格提醒"))
+        await matcher.finish(
+            build_bot_message(bot, text="请先搜索并查询一个外观，然后再设置价格提醒", user_id=user_id, at_user=True)
+        )
         return
 
     try:
         # 获取用户最近查询的外观信息
         last_query = USER_LAST_QUERY[user_id]
         item_name = last_query.get('name')
-        category = last_query.get('category')
         price = int(price_threshold)
 
-        # 设置价格提醒，保存到JSON文件
+        # 设置价格提醒，保存到数据库
         success = await add_price_subscription(
             user_id,
             item_name,
             price,
-            event.group_id if hasattr(event, 'group_id') else None
+            get_group_id(event),
         )
 
         if success:
             # 响应用户
-            await matcher.finish(MessageSegment.at(event.user_id) + Message(
-                f"\n已为您订阅【{item_name}】的价格提醒\n"
-                f"当价格低于 {price} 元时，将通知您\n"
-                f"您可以通过「我的订阅」查看所有订阅"
-            ))
+            await matcher.finish(
+                build_bot_message(
+                    bot,
+                    text=(
+                        f"\n已为您订阅【{item_name}】的价格提醒\n"
+                        f"当价格低于 {price} 元时，将通知您\n"
+                        f"您可以通过「我的订阅」查看所有订阅"
+                    ),
+                    user_id=user_id,
+                    at_user=True,
+                )
+            )
         else:
-            await matcher.finish(MessageSegment.at(event.user_id) + Message("订阅设置失败，请稍后重试"))
+            await matcher.finish(
+                build_bot_message(bot, text="订阅设置失败，请稍后重试", user_id=user_id, at_user=True)
+            )
 
+    except FinishedException:
+        raise
     except ValueError:
-        await matcher.finish(MessageSegment.at(event.user_id) + Message("价格必须是有效的数字"))
+        await matcher.finish(
+            build_bot_message(bot, text="价格必须是有效的数字", user_id=user_id, at_user=True)
+        )
     except Exception as e:
         logger.error(f"设置价格提醒时出错: {str(e)}")
 
 
-
 # 查看我的订阅命令
-my_subscriptions = on_regex(r"^我的订阅$", priority=5, block=True)
+my_subscriptions = on_regex(r"^\s*/?我的订阅\s*$", priority=5, block=True)
 
 
 @my_subscriptions.handle()
 async def handle_my_subscriptions(bot: Bot, event: Event, matcher: Matcher):
     """处理查看我的订阅命令"""
-    user_id = str(event.user_id)
+    user_id = get_user_id(event)
 
-    # 从JSON文件获取用户订阅
+    # 获取用户订阅
     subscriptions = await get_user_subscriptions(user_id)
 
     if not subscriptions:
-        await matcher.finish(MessageSegment.at(event.user_id) + Message("您当前没有任何订阅"))
+        await matcher.finish(
+            build_bot_message(bot, text="您当前没有任何订阅", user_id=user_id, at_user=True)
+        )
         return
 
     # 构建回复消息
@@ -695,24 +777,26 @@ async def handle_my_subscriptions(bot: Bot, event: Event, matcher: Matcher):
 
     reply += "\n回复「取消订阅 序号」可以取消对应的订阅"
 
-    await matcher.finish(MessageSegment.at(event.user_id) + Message(reply))
+    await matcher.finish(build_bot_message(bot, text=reply, user_id=user_id, at_user=True))
 
 
 # 查看订阅价格
-my_xsubscriptions = on_regex(r"^订阅价格$", priority=5, block=True)
+my_xsubscriptions = on_regex(r"^\s*/?订阅价格\s*$", priority=5, block=True)
 
 
 @my_xsubscriptions.handle()
 async def handle_my_subscription_prices(bot: Bot, event: Event, matcher: Matcher):
     """处理查看订阅价格命令"""
-    user_id = str(event.user_id)
-    await bot.send(event, Message(f"正在为您查询,订阅价格！"))
+    user_id = get_user_id(event)
+    await safe_bot_send(bot, event, "正在为您查询,订阅价格！")
 
-    # 从JSON文件获取用户订阅
+    # 获取用户订阅
     subscriptions = await get_user_subscriptions(user_id)
 
     if not subscriptions:
-        await matcher.finish(MessageSegment.at(event.user_id) + Message("您当前没有任何订阅"))
+        await matcher.finish(
+            build_bot_message(bot, text="您当前没有任何订阅", user_id=user_id, at_user=True)
+        )
         return
 
     # 构建回复消息
@@ -789,11 +873,11 @@ async def handle_my_subscription_prices(bot: Bot, event: Event, matcher: Matcher
 
     reply += "\n回复「取消订阅 序号」可以取消对应的订阅"
 
-    await matcher.finish(MessageSegment.at(event.user_id) + Message(reply))
+    await matcher.finish(build_bot_message(bot, text=reply, user_id=user_id, at_user=True))
 
 
 # 取消订阅命令
-cancel_subscription = on_regex(r"^取消订阅\s+(\d+)$", priority=5, block=True)
+cancel_subscription = on_regex(r"^\s*/?取消订阅\s+(\d+)\s*$", priority=5, block=True)
 
 
 @cancel_subscription.handle()
@@ -801,39 +885,55 @@ async def handle_cancel_subscription(bot: Bot, event: Event, matcher: Matcher,
                                      matched: Annotated[tuple[str, ...], RegexGroup()]):
     """处理取消订阅命令"""
     index_str = matched[0].strip()
-    user_id = str(event.user_id)
+    user_id = get_user_id(event)
 
     try:
         index = int(index_str)
 
         removed = await remove_subscription(user_id, index)
         if removed is None:
-            await matcher.finish(MessageSegment.at(event.user_id) + Message("\n未找到指定的订阅或序号无效"))
+            await matcher.finish(
+                build_bot_message(bot, text="\n未找到指定的订阅或序号无效", user_id=user_id, at_user=True)
+            )
             return
 
         item_name = removed["item_name"]
         remaining = len(await get_user_subscriptions(user_id))
 
         if remaining > 0:
-            await matcher.finish(MessageSegment.at(event.user_id) + Message(
-                f"\n已取消对【{item_name}】的价格订阅，剩余 {remaining} 个订阅"))
+            await matcher.finish(
+                build_bot_message(
+                    bot,
+                    text=f"\n已取消对【{item_name}】的价格订阅，剩余 {remaining} 个订阅",
+                    user_id=user_id,
+                    at_user=True,
+                )
+            )
         else:
             await matcher.finish(
-                MessageSegment.at(event.user_id) + Message(f"\n已取消对【{item_name}】的价格订阅\n您当前没有任何订阅"))
+                build_bot_message(
+                    bot,
+                    text=f"\n已取消对【{item_name}】的价格订阅\n您当前没有任何订阅",
+                    user_id=user_id,
+                    at_user=True,
+                )
+            )
 
+    except FinishedException:
+        raise
     except ValueError:
-        await matcher.finish(MessageSegment.at(event.user_id) + Message("\n序号必须是有效的数字"))
+        await matcher.finish(
+            build_bot_message(bot, text="\n序号必须是有效的数字", user_id=user_id, at_user=True)
+        )
     except Exception as e:
         logger.error(f"\n取消订阅时出错: {str(e)}")
-
-
-
 
 
 # 定期检查价格的任务
 async def check_price_alerts():
     """定期检查所有价格提醒"""
-    if not _bot:
+    bots = get_connected_bots()
+    if not bots and _bot is None:
         return
 
     all_subs = await _repo().all()
@@ -843,20 +943,31 @@ async def check_price_alerts():
         return
 
     logger.info("开始检查价格提醒 ({} 个订阅)", len(all_subs))
+    price_cache: Dict[str, Any] = {}
 
     for sub in all_subs:
         try:
-            item_name = sub["item_name"]
+            raw_item_name = sub.get("item_name")
+            if not isinstance(raw_item_name, str) or not raw_item_name.strip():
+                continue
+            item_name = raw_item_name.strip()
             threshold = sub["price_threshold"]
-            user_id = sub["user_id"]
+            user_id = str(sub["user_id"])
 
-            sale_items = await api.get_item_list(
-                item_name=item_name,
-                sort_type=1,
-                status_filter=2,
-                page=1,
-                page_size=1
-            )
+            if item_name not in price_cache:
+                try:
+                    price_cache[item_name] = await api.get_item_list(
+                        item_name=item_name,
+                        sort_type=1,
+                        status_filter=2,
+                        page=1,
+                        page_size=1
+                    )
+                except Exception as fetch_exc:
+                    logger.error(f"查询外观【{item_name}】价格失败: {str(fetch_exc)}")
+                    price_cache[item_name] = None
+
+            sale_items = price_cache[item_name]
 
             if sale_items and sale_items.get('parsed_items') and len(sale_items['parsed_items']) > 0:
                 lowest_price = sale_items['parsed_items'][0]['price']
@@ -869,18 +980,28 @@ async def check_price_alerts():
                         f"请及时查看，此条订阅已完成！"
                     )
 
-                    if sub.get("group_id"):
-                        await send_group_msg(_bot,
-                            group_id=int(sub["group_id"]),
-                            message=f"[CQ:at,qq={user_id}] {message}"
+                    raw_gid = sub.get("group_id")
+                    if raw_gid:
+                        target_bot = select_bot_for_group(raw_gid, bots=bots) or _bot
+                        if target_bot is None:
+                            continue
+                        await send_group_msg(
+                            target_bot,
+                            group_id=normalize_group_id_for_bot(target_bot, raw_gid),
+                            message=build_bot_message(
+                                target_bot,
+                                text=f" {message}",
+                                user_id=user_id,
+                                at_user=True,
+                            ),
                         )
                     else:
-                        await _bot.send_private_msg(
-                            user_id=int(user_id),
-                            message=message
-                        )
+                        target_bot = select_bot_for_user(user_id, bots=bots) or _bot
+                        if target_bot is None:
+                            continue
+                        await send_private_message_compat(target_bot, user_id, message)
 
-                    await _repo().remove(user_id, item_name)
+                    await _repo().remove(user_id, raw_item_name)
                     logger.info("已通知用户 {} 关于 {} 的价格提醒 ({} <= {})，该提醒已删除",
                                 user_id, item_name, lowest_price, threshold)
 
@@ -896,5 +1017,12 @@ async def init_subscription_system():
     """初始化订阅系统"""
     logger.info("初始化价格订阅系统...")
     # 启动定期检查任务
-    scheduler.add_job(check_price_alerts, "interval", minutes=wanbaolou)
+    scheduler.add_job(
+        check_price_alerts,
+        "interval",
+        minutes=wanbaolou,
+        id="wanbaolou_price_alerts",
+        replace_existing=True,
+        max_instances=1,
+    )
     logger.info("价格订阅系统初始化完成")

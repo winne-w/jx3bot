@@ -3,10 +3,15 @@ from __future__ import annotations
 from typing import Any, Annotated
 
 from jinja2 import Environment
-from nonebot.adapters.onebot.v11 import Bot, Event, Message, MessageSegment
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
 from nonebot.params import RegexGroup
 
-from src.renderers.jx3.image import apply_filters, render_and_send_template_image
+from src.infra.qq_compat import get_group_id
+from src.renderers.jx3.image import apply_filters, render_and_send_template_image, send_text
 from src.services.jx3.command_context import CommandContextError, resolve_server_and_name
 from src.utils.defget import fetch_json
 from src.utils.money_format import convert_number
@@ -20,12 +25,9 @@ def register(jiayi_matcher: Any, env: Environment) -> None:
         bot: Bot, event: Event, foo: Annotated[tuple[Any, ...], RegexGroup()]
     ) -> None:
         try:
-            server, query_name = await resolve_server_and_name(foo, group_id=getattr(event, "group_id", None))
+            server, query_name = await resolve_server_and_name(foo, group_id=get_group_id(event))
         except CommandContextError as exc:
-            if exc.at_user:
-                await bot.send(event, MessageSegment.at(event.user_id) + Message(exc.message))
-            else:
-                await bot.send(event, Message(exc.message))
+            await send_text(bot, event, exc.message, at_user=exc.at_user)
             return
 
         query_name = (
@@ -39,12 +41,11 @@ def register(jiayi_matcher: Any, env: Environment) -> None:
 
         jsonid = await fetch_json(url=f"http://node.jx3box.com/item_merged/name/{query_name}")
         if jsonid.get("total") == 0:
-            await bot.send(
+            await send_text(
+                bot,
                 event,
-                MessageSegment.at(event.user_id)
-                + Message(
-                    f"  => 查询失败\n未找到，{query_name}\n1,大部分物品不支持模糊搜索!\n2,可以直接游戏复制不需要删除[]!"
-                ),
+                f"  => 查询失败\n未找到，{query_name}\n1,大部分物品不支持模糊搜索!\n2,可以直接游戏复制不需要删除[]!",
+                at_user=True,
             )
             return
 
@@ -67,10 +68,11 @@ def register(jiayi_matcher: Any, env: Environment) -> None:
             newpm = sorted(newpm, key=lambda item: item["n_count"], reverse=True)
 
         if newpm is None:
-            await bot.send(
+            await send_text(
+                bot,
                 event,
-                MessageSegment.at(event.user_id)
-                + Message(f"  => 查询失败\n未找到交易行，{item_name}，的价格，等待api更新！"),
+                f"  => 查询失败\n未找到交易行，{item_name}，的价格，等待api更新！",
+                at_user=True,
             )
             return
 

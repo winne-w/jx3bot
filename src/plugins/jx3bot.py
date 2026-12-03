@@ -4,9 +4,14 @@ import time
 from typing import Any
 
 import config as cfg
-from nonebot import get_driver, on_regex
-from nonebot.adapters.onebot.v11 import Event
+from nonebot import get_driver, logger, on_notice, on_regex
+try:
+    from nonebot.adapters import Event
+except ImportError:  # pragma: no cover
+    Event = Any  # type: ignore[assignment,misc]
 from nonebot.rule import Rule
+
+from src.infra.qq_compat import get_user_id
 
 from src.plugins.jx3bot_handlers.announcements import register as register_announcements
 from src.plugins.jx3bot_handlers.baizhan import register as register_baizhan
@@ -87,7 +92,7 @@ zili = on_regex(cfg.REGEX_PATTERNS["资历查询"])
 
 
 async def _in_zili_session(event: Event) -> bool:
-    user_id = str(getattr(event, "user_id", ""))
+    user_id = get_user_id(event)
     if not user_id:
         return False
     session = user_sessions.get(user_id)
@@ -102,7 +107,7 @@ async def _in_zili_session(event: Event) -> bool:
 
 zili_choice = on_regex(cfg.REGEX_PATTERNS["资历选择"], rule=Rule(_in_zili_session))
 zhanji_ranking = on_regex(cfg.REGEX_PATTERNS["竞技排名"])
-jjc_sync_admin = on_regex(r'^/jjc同步.*')
+jjc_sync_admin = on_regex(r"^\s*/jjc同步.*")
 reminder = on_regex(cfg.REGEX_PATTERNS["提醒"], priority=5, block=True)
 reminder_all = on_regex(cfg.REGEX_PATTERNS["提醒所有人"], priority=5, block=True)
 reminder_list = on_regex(cfg.REGEX_PATTERNS["提醒列表"], priority=5, block=True)
@@ -127,7 +132,7 @@ register_announcements(
     skill_records_url=cfg.SKILL_records_URL,
 )
 
-help_cmd = on_regex(r"^帮助", priority=5)
+help_cmd = on_regex(r"^\s*/?帮助", priority=5)
 register_help(
     help_cmd,
     env,
@@ -189,3 +194,25 @@ register_jjc_match_data_sync(
     sync_service=jjc_match_data_sync_service,
     admin_qq=cfg.ADMIN_QQ,
 )
+
+try:
+    from nonebot.adapters.qq.event import GroupAddRobotEvent, GroupDelRobotEvent
+
+    qq_group_robot_notice = on_notice(priority=10, block=False)
+
+    @qq_group_robot_notice.handle()
+    async def _handle_qq_group_robot_notice(event: Event) -> None:
+        if isinstance(event, GroupAddRobotEvent):
+            logger.info(
+                "QQ官方机器人入群事件: group_openid={} op_member_openid={}",
+                getattr(event, "group_openid", ""),
+                getattr(event, "op_member_openid", ""),
+            )
+        elif isinstance(event, GroupDelRobotEvent):
+            logger.info(
+                "QQ官方机器人退群事件: group_openid={} op_member_openid={}",
+                getattr(event, "group_openid", ""),
+                getattr(event, "op_member_openid", ""),
+            )
+except ImportError:  # pragma: no cover
+    pass

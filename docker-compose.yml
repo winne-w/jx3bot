@@ -21,6 +21,6 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - ENVIRONMENT=prod
-      - DRIVER=~fastapi+~websockets
+      - DRIVER=~fastapi+~httpx+~websockets
       - HOST=0.0.0.0
       - PORT=5288 

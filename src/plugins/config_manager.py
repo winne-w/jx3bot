@@ -1,4 +1,15 @@
+from __future__ import annotations
+
 from src.infra.group_delivery import send_group_msg
+from src.infra.qq_compat import (
+    get_adapter_label,
+    get_group_id,
+    get_user_id,
+    is_admin_user,
+    is_qq_official_bot,
+    normalize_group_id_for_bot,
+    send_private_message_compat,
+)
 from src.infra.runtime_config import (
     DEFAULT_RUNTIME_CONFIG_FILE,
     mask_sensitive_value,
@@ -14,10 +25,19 @@ import json
 import time
 import subprocess
 import asyncio
+from typing import Any
 import config as app_config
 from config import ADMIN_QQ  # 从config.py导入管理员QQ列表
 from nonebot import on_command, get_driver, logger
-from nonebot.adapters.onebot.v11 import GroupMessageEvent, PrivateMessageEvent, Bot
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
+try:
+    from nonebot.adapters.onebot.v11 import GroupMessageEvent
+except ImportError:  # pragma: no cover
+    GroupMessageEvent = ()  # type: ignore[assignment,misc]
 from nonebot.params import CommandArg
 import src.utils.shared_data
 
@@ -79,8 +99,26 @@ def read_config_file():
 def write_config_file(content: dict):
     return write_runtime_config(CONFIG_FILE, content)
 
+def _resolve_event_group_id(event: Any) -> Any:
+    if GroupMessageEvent and isinstance(event, GroupMessageEvent):
+        return event.group_id
+    return get_group_id(event)
+
+
+def _infer_target_adapter(group_id: Any = None, user_id: Any = None, explicit_adapter: str | None = None) -> str | None:
+    if explicit_adapter in ("qq", "onebot"):
+        return explicit_adapter
+    target = group_id if group_id is not None else user_id
+    if target is None:
+        return None
+    target_str = str(target).strip()
+    if not target_str:
+        return None
+    return "onebot" if target_str.isdigit() else "qq"
+
+
 # 记录重启信息并执行优雅重启
-async def restart_bot(group_id=None, user_id=None, reason="手动重启"):
+async def restart_bot(group_id=None, user_id=None, reason="手动重启", bot_id=None, adapter=None):
     try:
         # 记录重启信息
         restart_info = {
@@ -92,6 +130,10 @@ async def restart_bot(group_id=None, user_id=None, reason="手动重启"):
             restart_info["group_id"] = group_id
         if user_id:
             restart_info["user_id"] = user_id
+        if bot_id:
+            restart_info["bot_id"] = str(bot_id)
+        if adapter:
+            restart_info["adapter"] = str(adapter)
 
         # 写入重启信息到标记文件
         with open(RESTART_FLAG_FILE, "w", encoding="utf-8") as f:
@@ -147,9 +189,10 @@ async def startup_handler():
 
 @driver.on_bot_connect
 async def handle_bot_connect(bot: Bot):
-    """WebSocket 连接建立后发送重启完成通知"""
+    """连接建立后发送重启完成通知"""
     global pending_restart_info
 
+    sent_or_consumed = False
     try:
         # 如果内存中暂无信息但仍存在标记文件，则尝试加载一次
         if pending_restart_info is None and os.path.exists(RESTART_FLAG_FILE):
@@ -160,44 +203,83 @@ async def handle_bot_connect(bot: Bot):
         if not pending_restart_info:
             return
 
+        group_id = pending_restart_info.get("group_id")
+        user_id = pending_restart_info.get("user_id")
+        expected_bot_id = pending_restart_info.get("bot_id")
+        expected_adapter = _infer_target_adapter(
+            group_id=group_id,
+            user_id=user_id,
+            explicit_adapter=pending_restart_info.get("adapter"),
+        )
+        current_bot_id = str(getattr(bot, "self_id", "") or "")
+        current_adapter = get_adapter_label(bot)
+
+        if expected_bot_id and current_bot_id and expected_bot_id != current_bot_id:
+            if expected_adapter and expected_adapter != current_adapter:
+                logger.info(
+                    f"重启通知目标 bot_id={expected_bot_id}({expected_adapter}) 与当前连接 {current_bot_id}({current_adapter}) 不匹配，等待目标机器人连接"
+                )
+                return
+        elif expected_adapter and expected_adapter != current_adapter:
+            logger.info(
+                f"重启通知目标平台 {expected_adapter} 与当前连接平台 {current_adapter} 不匹配，等待目标机器人连接"
+            )
+            return
+
         restart_info = pending_restart_info
         pending_restart_info = None
+        sent_or_consumed = True
 
         restart_reason = restart_info.get("reason", "未知原因")
-        group_id = restart_info.get("group_id")
-        user_id = restart_info.get("user_id")
-
         message = f"启动完成，重启原因: {restart_reason}"
 
         if group_id:
             logger.info(f"准备向群{group_id}发送重启完成通知")
-            await send_group_msg(bot, group_id=int(group_id), message=message)
+            await send_group_msg(bot, group_id=normalize_group_id_for_bot(bot, group_id), message=message)
             logger.info(f"已向群{group_id}发送重启完成通知")
         elif user_id:
             logger.info(f"准备向用户{user_id}发送重启完成通知")
-            await bot.send_private_msg(user_id=int(user_id), message=message)
+            await send_private_message_compat(bot, user_id, message)
             logger.info(f"已向用户{user_id}发送重启完成通知")
         else:
             logger.warning("未找到群组或用户 ID，跳过重启通知发送")
     except Exception as e:
+        sent_or_consumed = True
         logger.exception(f"发送重启通知时出错: {e}")
     finally:
-        if os.path.exists(RESTART_FLAG_FILE):
+        if sent_or_consumed and os.path.exists(RESTART_FLAG_FILE):
             os.remove(RESTART_FLAG_FILE)
             logger.info(f"已删除重启标记文件: {RESTART_FLAG_FILE}")
+
+
+# 任意用户可查看当前平台与 ID（便于获取 QQ 官方沙箱群的 member_openid / group_openid）
+my_id_cmd = on_command("我的ID", aliases={"我的id", "whoami"}, priority=5)
+@my_id_cmd.handle()
+async def handle_my_id(bot: Bot, event: Event):
+    uid = get_user_id(event) or "未知"
+    gid = _resolve_event_group_id(event)
+    platform_label = "QQ官方 (qq)" if is_qq_official_bot(bot) else "OneBot V11 (onebot)"
+    lines = [
+        f"当前平台: {platform_label}",
+        f"user_id: {uid}",
+        f"group_id: {gid if gid else '私聊'}",
+    ]
+    await my_id_cmd.finish("\n".join(lines))
+
 
 # 管理帮助命令
 admin_help_cmd = on_command("管理帮助", priority=5)
 @admin_help_cmd.handle()
 async def handle_admin_help(event):
-    user_id = event.get_user_id()
-    if int(user_id) not in ADMIN_QQ:
+    user_id = get_user_id(event)
+    if not is_admin_user(user_id, ADMIN_QQ):
         await admin_help_cmd.finish("您没有权限查看管理帮助")
 
     help_text = "\n".join([
         "管理员命令帮助",
         "",
-        "配置与重启:",
+        "身份与配置:",
+        "/我的ID",
         "/查看配置",
         "/修改配置 配置项=值",
         "/重启",
@@ -231,8 +313,8 @@ view_config_cmd = on_command("查看配置", priority=5)
 @view_config_cmd.handle()
 async def handle_view_config(event):
     # 检查权限
-    user_id = event.get_user_id()
-    if int(user_id) not in ADMIN_QQ:
+    user_id = get_user_id(event)
+    if not is_admin_user(user_id, ADMIN_QQ):
         await view_config_cmd.finish("您没有权限查看配置")
     
     # 读取配置文件
@@ -252,8 +334,8 @@ config_cmd = on_command("修改配置", priority=5)
 @config_cmd.handle()
 async def handle_config(event, args=CommandArg()):
     # 检查权限
-    user_id = event.get_user_id()
-    if int(user_id) not in ADMIN_QQ:
+    user_id = get_user_id(event)
+    if not is_admin_user(user_id, ADMIN_QQ):
         await config_cmd.finish("您没有权限修改配置")
     
     arg_text = args.extract_plain_text().strip()
@@ -297,22 +379,21 @@ async def handle_config(event, args=CommandArg()):
         await config_cmd.finish(result)
     
     # 获取群组ID
-    group_id = None
-    if isinstance(event, GroupMessageEvent):
-        group_id = event.group_id
+    group_id = _resolve_event_group_id(event)
+    adapter = _infer_target_adapter(group_id=group_id, user_id=user_id)
     
     # 告知用户配置已更新，并自动重启
     display_value = _mask_sensitive_value(parsed_value) if CONFIG_SCHEMA[key].get("sensitive") else parsed_value
     await config_cmd.send(f"配置项 {key} 已更新为 {display_value}，正在重启机器人...")
-    await restart_bot(group_id=group_id, user_id=user_id, reason=f"修改配置 {key}")
+    await restart_bot(group_id=group_id, user_id=user_id, reason=f"修改配置 {key}", adapter=adapter)
 
 # 添加重启命令
 restart_cmd = on_command("重启", priority=5)
 @restart_cmd.handle()
 async def handle_restart(event, args=CommandArg()):
     # 检查权限
-    user_id = event.get_user_id()
-    if int(user_id) not in ADMIN_QQ:
+    user_id = get_user_id(event)
+    if not is_admin_user(user_id, ADMIN_QQ):
         await restart_cmd.finish("您没有权限重启机器人")
     
     # 获取重启原因
@@ -321,10 +402,9 @@ async def handle_restart(event, args=CommandArg()):
         reason = "手动重启"
     
     # 获取群组ID
-    group_id = None
-    if isinstance(event, GroupMessageEvent):
-        group_id = event.group_id
+    group_id = _resolve_event_group_id(event)
+    adapter = _infer_target_adapter(group_id=group_id, user_id=user_id)
     
     # 告知用户正在重启
     await restart_cmd.send(f"正在重启机器人，原因: {reason}")
-    await restart_bot(group_id=group_id, user_id=user_id, reason=reason)
+    await restart_bot(group_id=group_id, user_id=user_id, reason=reason, adapter=adapter)
