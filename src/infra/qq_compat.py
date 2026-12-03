@@ -18,6 +18,15 @@ def ensure_qq_adapter_compat() -> bool:
 
     Returns True when nonebot.adapters.qq is installed and GROUP_MESSAGE_CREATE is ready.
     """
+    for proxy_env_key in ("NO_PROXY", "no_proxy"):
+        current_no_proxy = os.environ.get(proxy_env_key, "")
+        if current_no_proxy:
+            existing_hosts = [h.strip() for h in current_no_proxy.split(",") if h.strip()]
+            for qq_host in ("bots.qq.com", "api.sgroup.qq.com", "sandbox.api.sgroup.qq.com", ".qq.com"):
+                if qq_host not in existing_hosts:
+                    existing_hosts.append(qq_host)
+            os.environ[proxy_env_key] = ",".join(existing_hosts)
+
     try:
         import nonebot.adapters.qq.event as qq_event
     except ImportError:
