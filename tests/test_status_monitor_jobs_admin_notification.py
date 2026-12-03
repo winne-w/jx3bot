@@ -65,6 +65,7 @@ def _load_jobs(
     config_mod = types.ModuleType("config")
     config_mod.ADMIN_QQ = admin_qq if admin_qq is not None else [10001, 10002]
     config_mod.CURRENT_SEASON = "test-season"
+    config_mod.ONEBOT_PUSH_ENABLED = 1
     sys.modules["config"] = config_mod
 
     src_mod = types.ModuleType("src")

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import config as _boot_config
 import nonebot
 from nonebot.adapters.onebot.v11 import Adapter as OneBotV11Adapter
 
@@ -17,7 +18,8 @@ ensure_qq_adapter_compat()
 nonebot.init(**build_qq_nonebot_init_kwargs())
 app = nonebot.get_asgi()
 driver = nonebot.get_driver()
-driver.register_adapter(OneBotV11Adapter)
+if int(getattr(_boot_config, "ONEBOT_ENABLED", 0) or 0) == 1:
+    driver.register_adapter(OneBotV11Adapter)
 if QQAdapter is not None:
     driver.register_adapter(QQAdapter)
 

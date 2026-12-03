@@ -4,6 +4,7 @@ from src.infra.group_delivery import send_group_msg
 from src.infra.qq_compat import (
     build_bot_message,
     is_onebot_bot,
+    is_onebot_push_enabled,
     is_qq_official_bot,
     normalize_group_id_for_bot,
     select_bot_for_group,
@@ -148,7 +149,9 @@ def _get_admin_openids_list() -> List[str]:
 
 
 def _collect_admin_targets() -> List[Tuple[Any, str]]:
-    targets: List[Tuple[Any, str]] = [(qq, "onebot") for qq in _get_admin_qq_list()]
+    targets: List[Tuple[Any, str]] = []
+    if is_onebot_push_enabled(cfg):
+        targets.extend((qq, "onebot") for qq in _get_admin_qq_list())
     for openid in _get_admin_openids_list():
         targets.append((openid, "qq"))
     return targets
@@ -158,13 +161,10 @@ def _resolve_admin_bot(explicit_bot: Any, admin_target: Any, hint: str) -> Any:
     if explicit_bot is not None:
         if hint == "qq" and is_qq_official_bot(explicit_bot):
             return explicit_bot
-        if hint == "onebot" and is_onebot_bot(explicit_bot):
+        if hint == "onebot" and is_onebot_bot(explicit_bot) and is_onebot_push_enabled(cfg):
             return explicit_bot
     bots = getattr(get_driver(), "bots", None) or {}
-    resolved = select_bot_for_user(admin_target, adapter_hint=hint, bots=bots)
-    if resolved is not None:
-        return resolved
-    return explicit_bot
+    return select_bot_for_user(admin_target, adapter_hint=hint, bots=bots, app_config=cfg)
 
 
 async def _send_admin_dm(target_bot: Any, admin_target: Any, hint: str, message: str) -> None:
@@ -451,7 +451,7 @@ def _is_onebot_status_healthy(payload: object) -> tuple[bool, str]:
 
 async def check_napcat_connection_status() -> tuple[bool, str, str]:
     """基于 NoneBot 反向 WebSocket 连接与 bot.get_status() 检测 NapCat / QQ 在线状态。"""
-    if int(getattr(cfg, "STATUS_MONITOR_NAPCAT_ENABLED", 1)) == 0:
+    if int(getattr(cfg, "STATUS_MONITOR_NAPCAT_ENABLED", 0)) == 0:
         return True, "disabled", "NapCat 监控已关闭"
 
     driver = get_driver()
@@ -594,7 +594,7 @@ async def check_records():
                     try:
                         if not isinstance(config, dict) or config.get("技改推送", False) is False:
                             continue
-                        target_bot = select_bot_for_group(gid, bots=bots)
+                        target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
                         if target_bot is None:
                             continue
 
@@ -678,7 +678,7 @@ async def check_news():
                     try:
                         if not isinstance(config, dict) or config.get("新闻推送", False) is False:
                             continue
-                        target_bot = select_bot_for_group(gid, bots=bots)
+                        target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
                         if target_bot is None:
                             continue
 
@@ -770,7 +770,7 @@ async def check_event_codes():
                             try:
                                 if not isinstance(config, dict) or config.get("福利推送", False) is False:
                                     continue
-                                target_bot = select_bot_for_group(gid, bots=bots)
+                                target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
                                 if target_bot is None:
                                     continue
 
@@ -864,6 +864,7 @@ async def check_status():
                     and config.get("开服推送", True) is not False
                     and isinstance((bound_server := config.get("servers")), str)
                     and bound_server in changed_servers
+                    and select_bot_for_group(gid, bots=bots, app_config=cfg) is not None
                 ]
 
                 if target_groups:
@@ -876,7 +877,7 @@ async def check_status():
 
                     for gid, bound_server in target_groups:
                         try:
-                            target_bot = select_bot_for_group(gid, bots=bots)
+                            target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
                             if target_bot is None:
                                 continue
                             server_info = current_details[bound_server]
@@ -943,7 +944,7 @@ async def push_daily_gte():
                 try:
                     if not isinstance(config, dict) or config.get("日常推送", False) is False:
                         continue
-                    target_bot = select_bot_for_group(gid, bots=bots)
+                    target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
                     if target_bot is None:
                         continue
 
@@ -1070,7 +1071,9 @@ async def push_daily_jjc_ranking():
         target_groups = [
             gid
             for gid, config in groups_config.items()
-            if isinstance(config, dict) and config.get("竞技排名推送", False)
+            if isinstance(config, dict)
+            and config.get("竞技排名推送", False)
+            and select_bot_for_group(gid, bots=bots, app_config=cfg) is not None
         ]
         if not target_groups:
             logger.info("status_monitor 竞技排名统计流程完成，没有开启竞技排名推送的群组")
@@ -1101,7 +1104,9 @@ async def push_daily_jjc_ranking():
 
         for gid in target_groups:
             try:
-                target_bot = select_bot_for_group(gid, bots=bots) or bot
+                target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
+                if target_bot is None:
+                    continue
                 target_gid = normalize_group_id_for_bot(target_bot, gid)
                 if is_qq_official_bot(target_bot):
                     img_msg = build_bot_message(target_bot, image=payload["image_bytes"])

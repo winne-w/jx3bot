@@ -204,14 +204,14 @@ async def check_timeouts():
                         preferred_bot_id=preferred_bot_id,
                         adapter_hint=adapter_hint,
                         bots=bots,
-                    ) or _bot
+                    )
                 else:
                     target_bot = select_bot_for_user(
                         user_id,
                         preferred_bot_id=preferred_bot_id,
                         adapter_hint=adapter_hint,
                         bots=bots,
-                    ) or _bot
+                    )
 
                 if target_bot is None:
                     continue
@@ -982,7 +982,7 @@ async def check_price_alerts():
 
                     raw_gid = sub.get("group_id")
                     if raw_gid:
-                        target_bot = select_bot_for_group(raw_gid, bots=bots) or _bot
+                        target_bot = select_bot_for_group(raw_gid, bots=bots)
                         if target_bot is None:
                             continue
                         await send_group_msg(
@@ -996,7 +996,7 @@ async def check_price_alerts():
                             ),
                         )
                     else:
-                        target_bot = select_bot_for_user(user_id, bots=bots) or _bot
+                        target_bot = select_bot_for_user(user_id, bots=bots)
                         if target_bot is None:
                             continue
                         await send_private_message_compat(target_bot, user_id, message)

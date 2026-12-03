@@ -40,6 +40,9 @@ def _env_int(name: str, default: int) -> int:
 QQ_APP_ID = os.getenv("QQ_APP_ID", "").strip()
 QQ_APP_SECRET = os.getenv("QQ_APP_SECRET", "").strip()
 QQ_IS_SANDBOX = _env_int("QQ_IS_SANDBOX", 0)
+# 旧个人号（OneBot V11 / NapCat）接入与主动推送开关，默认关闭，仅保留官方 QQ 机器人推送
+ONEBOT_ENABLED = _env_int("ONEBOT_ENABLED", 0)
+ONEBOT_PUSH_ENABLED = _env_int("ONEBOT_PUSH_ENABLED", 0)
 
 
 def _local_equipment_flag(value, *, source):
@@ -113,6 +116,7 @@ REGEX_PATTERNS = {
     "提醒": r"^\s*/?提醒\s+(\d{12})\s+(.+?)\s*$",
     "提醒列表": r"^\s*/?提醒列表\s*$",
     "取消提醒": r"^\s*/?取消提醒\s*$",
+    "使用说明": r"^\s*/?(?:使用说明|权限说明|设置说明)\s*$",
 }
 
 # 定义一个包含文本的列表
@@ -159,7 +163,7 @@ TUILAN_AUTH_ALERT_COOLDOWN_SECONDS = _env_int("TUILAN_AUTH_ALERT_COOLDOWN_SECOND
 # status_monitor 其他配置（可用环境变量覆盖）
 # NapCat 地址（必须包含 http/https，容器内访问宿主机端口映射的常见写法）：
 # - http://172.17.0.1:3001
-STATUS_MONITOR_NAPCAT_ENABLED = _env_int("STATUS_MONITOR_NAPCAT_ENABLED", 1)
+STATUS_MONITOR_NAPCAT_ENABLED = _env_int("STATUS_MONITOR_NAPCAT_ENABLED", 0)
 STATUS_MONITOR_NAPCAT_ADDR = os.getenv("STATUS_MONITOR_NAPCAT_ADDR", "http://172.17.0.1:3001")
 STATUS_MONITOR_BASE_URL = ""
 STATUS_MONITOR_ADMIN_USERNAME = ""
@@ -275,6 +279,8 @@ RUNTIME_CONFIG_KEYS = {
     "QQ_APP_SECRET": str,
     "QQ_IS_SANDBOX": int,
     "ADMIN_OPENIDS": str,
+    "ONEBOT_ENABLED": int,
+    "ONEBOT_PUSH_ENABLED": int,
 }
 
 if os.path.exists(RUNTIME_CONFIG_FILE):

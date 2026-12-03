@@ -67,6 +67,7 @@ def _load_jobs(
     config_mod.CURRENT_SEASON = "test-season"
     config_mod.STATUS_MONITOR_OFFLINE_GRACE_SECONDS = 90
     config_mod.STATUS_MONITOR_OFFLINE_FAIL_THRESHOLD = 2
+    config_mod.STATUS_MONITOR_NAPCAT_ENABLED = 1
     sys.modules["config"] = config_mod
 
     src_mod = types.ModuleType("src")

@@ -352,22 +352,46 @@ def get_qq_official_bots(bots: Optional[Dict[str, Any]] = None) -> Dict[str, Any
     return {bid: b for bid, b in source.items() if is_qq_official_bot(b)}
 
 
+def is_onebot_push_enabled(app_config: Any = None) -> bool:
+    """Return True only when legacy personal-QQ (OneBot V11) proactive push is explicitly enabled."""
+    env_val = os.environ.get("ONEBOT_PUSH_ENABLED")
+    if env_val is not None and str(env_val).strip() != "":
+        return str(env_val).strip().lower() in ("1", "true", "yes")
+    cfg = _app_config if app_config is None else app_config
+    if cfg is not None and hasattr(cfg, "ONEBOT_PUSH_ENABLED"):
+        try:
+            return bool(int(getattr(cfg, "ONEBOT_PUSH_ENABLED", 0) or 0))
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
 def _select_bot_for_target_id(
     target_id: Any,
     *,
     preferred_bot_id: Optional[str] = None,
     adapter_hint: Optional[str] = None,
     bots: Optional[Dict[str, Any]] = None,
+    app_config: Any = None,
 ) -> Optional[Any]:
     connected = get_connected_bots() if bots is None else bots
     if not connected:
         return None
 
-    if preferred_bot_id and preferred_bot_id in connected:
-        return connected[preferred_bot_id]
-
     id_str = str(target_id or "").strip()
     hint = (adapter_hint or "").strip().lower()
+    is_legacy_onebot_target = hint == "onebot" or (not hint and bool(id_str) and id_str.isdigit())
+    onebot_allowed = is_onebot_push_enabled(app_config)
+
+    if is_legacy_onebot_target and not onebot_allowed:
+        return None
+
+    if preferred_bot_id and preferred_bot_id in connected:
+        cand = connected[preferred_bot_id]
+        if is_qq_official_bot(cand) and not is_legacy_onebot_target:
+            return cand
+        if is_onebot_bot(cand) and is_legacy_onebot_target and onebot_allowed:
+            return cand
 
     if hint == "qq" or (not hint and id_str and not id_str.isdigit()):
         qq_bots = get_qq_official_bots(connected)
@@ -375,13 +399,13 @@ def _select_bot_for_target_id(
             return next(iter(qq_bots.values()))
         return None
 
-    if hint == "onebot" or (not hint and id_str.isdigit()):
+    if is_legacy_onebot_target and onebot_allowed:
         ob_bots = get_onebot_bots(connected)
         if ob_bots:
             return next(iter(ob_bots.values()))
         return None
 
-    return next(iter(connected.values()), None)
+    return None
 
 
 def select_bot_for_group(
@@ -389,12 +413,14 @@ def select_bot_for_group(
     preferred_bot_id: Optional[str] = None,
     adapter_hint: Optional[str] = None,
     bots: Optional[Dict[str, Any]] = None,
+    app_config: Any = None,
 ) -> Optional[Any]:
     return _select_bot_for_target_id(
         group_id,
         preferred_bot_id=preferred_bot_id,
         adapter_hint=adapter_hint,
         bots=bots,
+        app_config=app_config,
     )
 
 
@@ -403,12 +429,14 @@ def select_bot_for_user(
     preferred_bot_id: Optional[str] = None,
     adapter_hint: Optional[str] = None,
     bots: Optional[Dict[str, Any]] = None,
+    app_config: Any = None,
 ) -> Optional[Any]:
     return _select_bot_for_target_id(
         user_id,
         preferred_bot_id=preferred_bot_id,
         adapter_hint=adapter_hint,
         bots=bots,
+        app_config=app_config,
     )
 
 

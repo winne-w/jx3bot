@@ -8,6 +8,7 @@ require("nonebot_plugin_apscheduler")
 from src.infra.email_notify import send_email_via_163
 from src.infra.qq_compat import (
     is_onebot_bot,
+    is_onebot_push_enabled,
     select_bot_for_user,
     send_private_message_compat,
 )
@@ -28,7 +29,7 @@ async def _send_admin_qq_alert(message: str) -> bool:
     if not bots:
         return False
 
-    admin_qqs = list(getattr(cfg, "ADMIN_QQ", []) or [])
+    admin_qqs = list(getattr(cfg, "ADMIN_QQ", []) or []) if is_onebot_push_enabled(cfg) else []
     admin_openids = list(getattr(cfg, "ADMIN_OPENIDS", []) or [])
     targets = []
     for item in admin_qqs:

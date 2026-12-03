@@ -24,6 +24,7 @@ from src.infra.qq_compat import (
     get_adapter_label,
     get_group_id,
     get_user_id,
+    is_onebot_push_enabled,
     normalize_group_id_for_bot,
     select_bot_for_group,
 )
@@ -179,6 +180,13 @@ async def _send_reminder(reminder_id: str) -> None:
 
     raw_group_id = str(reminder.get("group_id", "")).strip()
     user_id = str(reminder.get("creator_user_id", "")).strip()
+    if raw_group_id.isdigit() and not is_onebot_push_enabled():
+        logger.info(
+            "旧个人号群提醒已跳过并归档（仅保留官方机器人推送）: "
+            f"reminder_id={reminder_id}, group_id={raw_group_id}"
+        )
+        await mark_reminder_done(reminder_id)
+        return
     bot = select_bot_for_group(
         raw_group_id,
         preferred_bot_id=reminder.get("bot_id"),

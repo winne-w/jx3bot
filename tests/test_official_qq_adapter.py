@@ -165,10 +165,16 @@ class OfficialQQAdapterCompatTests(unittest.IsolatedAsyncioTestCase):
         ob_bot.send_private_msg = AsyncMock(return_value={"message_id": 88})
         bots = {"3676161887": ob_bot, "102030": qq_bot}
 
-        self.assertIs(select_bot_for_group("12345678", bots=bots), ob_bot)
+        # By default (ONEBOT_PUSH_ENABLED=0), personal QQ targets return None; Official QQ targets return qq_bot
+        self.assertIsNone(select_bot_for_group("12345678", bots=bots))
         self.assertIs(select_bot_for_group("7F8A9B0C1D2E3F4A5B6C7D8E9F0A1B2C", bots=bots), qq_bot)
-        self.assertIs(select_bot_for_user(595910443, bots=bots), ob_bot)
+        self.assertIsNone(select_bot_for_user(595910443, bots=bots))
         self.assertIs(select_bot_for_user("A1B2C3D4E5F60718293A4B5C6D7E8F90", bots=bots), qq_bot)
+
+        # When ONEBOT_PUSH_ENABLED=1 is explicitly enabled, legacy numeric targets route to ob_bot
+        with patch.dict(os.environ, {"ONEBOT_PUSH_ENABLED": "1"}, clear=False):
+            self.assertIs(select_bot_for_group("12345678", bots=bots), ob_bot)
+            self.assertIs(select_bot_for_user(595910443, bots=bots), ob_bot)
 
         await send_private_message_compat(ob_bot, "595910443", "hello onebot")
         ob_bot.send_private_msg.assert_awaited_once_with(user_id=595910443, message="hello onebot")
@@ -273,7 +279,7 @@ class NapCatMonitorDualAdapterIsolationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(code2, "disabled")
         self.assertIn("已关闭", detail2)
 
-    async def test_status_monitor_group_push_and_admin_openid_routing(self) -> None:
+    async def test_status_monitor_only_pushes_via_official_qq_bot_by_default(self) -> None:
         from tests.test_status_monitor_jobs_admin_notification import _FakeBot, _load_jobs
 
         ob_bot = _FakeBot()
@@ -284,37 +290,79 @@ class NapCatMonitorDualAdapterIsolationTests(unittest.IsolatedAsyncioTestCase):
             admin_qq=[10001],
             bots={"3676161887": ob_bot, "1020304050": qq_bot},
         )
-        module.cfg.ADMIN_OPENIDS = ["ADMIN_OPENID_32CHARS_00000000001"]
-        module.BOT_INITIALIZED = False  # Even when OneBot never initialized, active QQBot allows push
+        # Default production setting: ONEBOT_PUSH_ENABLED=0 (personal QQ push removed)
+        module.cfg.ONEBOT_PUSH_ENABLED = 0
+        with patch("src.infra.qq_compat._app_config", module.cfg):
+            module.cfg.ADMIN_OPENIDS = ["ADMIN_OPENID_32CHARS_00000000001"]
+            module.BOT_INITIALIZED = False
 
-        await module.notify_jjc_ranking_failure(None, "测试双通道告警")
-        ob_bot.send_private_msg.assert_awaited_once_with(
-            user_id=10001,
-            message="竞技排名定时任务统计失败：测试双通道告警",
-        )
-        qq_bot.send_to_c2c.assert_awaited_once_with(
-            openid="ADMIN_OPENID_32CHARS_00000000001",
-            message="竞技排名定时任务统计失败：测试双通道告警",
+            await module.notify_jjc_ranking_failure(None, "测试仅官方机器人告警")
+            ob_bot.send_private_msg.assert_not_awaited()
+            qq_bot.send_to_c2c.assert_awaited_once_with(
+                openid="ADMIN_OPENID_32CHARS_00000000001",
+                message="竞技排名定时任务统计失败：测试仅官方机器人告警",
+            )
+
+            # Daily GTE push skips legacy numeric group 12345 and ONLY sends to Official QQ group_openid
+            group_openid = "GROUP_OPENID_32CHARS_00000000009"
+            module.group_config_repo.load = AsyncMock(
+                return_value={
+                    "12345": {"servers": "梦江南", "日常推送": True},
+                    group_openid: {"servers": "梦江南", "日常推送": True},
+                }
+            )
+            module.get_gte_data = AsyncMock(
+                return_value={"data": {"date": "2026-12-03", "week": "四", "war": "英雄一线天"}}
+            )
+            with patch.object(module.asyncio, "sleep", new=AsyncMock()):
+                await module.push_daily_gte()
+
+            ob_bot.send_group_msg.assert_not_awaited()
+            qq_bot.send_to_group.assert_awaited_once()
+            self.assertEqual(qq_bot.send_to_group.await_args.kwargs["group_openid"], group_openid)
+
+    async def test_usage_guide_command_sends_two_image_guide_messages(self) -> None:
+        from src.plugins.jx3bot_handlers.usage_guide import (
+            STEP1_IMAGE_PATH,
+            STEP2_IMAGE_PATH,
+            send_usage_guide,
         )
 
-        # Daily GTE push routes numeric group to OneBot and group_openid to QQBot
-        group_openid = "GROUP_OPENID_32CHARS_00000000009"
-        module.group_config_repo.load = AsyncMock(
-            return_value={
-                "12345": {"servers": "梦江南", "日常推送": True},
-                group_openid: {"servers": "梦江南", "日常推送": True},
-            }
-        )
-        module.get_gte_data = AsyncMock(
-            return_value={"data": {"date": "2026-12-03", "week": "四", "war": "英雄一线天"}}
-        )
-        with patch.object(module.asyncio, "sleep", new=AsyncMock()):
-            await module.push_daily_gte()
+        self.assertTrue(STEP1_IMAGE_PATH.is_file(), f"missing {STEP1_IMAGE_PATH}")
+        self.assertTrue(STEP2_IMAGE_PATH.is_file(), f"missing {STEP2_IMAGE_PATH}")
 
-        ob_bot.send_group_msg.assert_awaited_once()
-        self.assertEqual(ob_bot.send_group_msg.await_args.kwargs["group_id"], 12345)
-        qq_bot.send_to_group.assert_awaited_once()
-        self.assertEqual(qq_bot.send_to_group.await_args.kwargs["group_openid"], group_openid)
+        from nonebot.adapters.qq import Adapter as QQAdapter
+        from nonebot.adapters.qq.models import Dispatch
+
+        ensure_qq_adapter_compat()
+        qq_bot = _make_fake_qq_bot("1906609196")
+        qq_event = QQAdapter.payload_to_event(
+            Dispatch(
+                id="evt_guide_1",
+                s=1,
+                op=0,
+                t="GROUP_MESSAGE_CREATE",
+                d={
+                    "id": "msg_guide_1",
+                    "content": " 使用说明",
+                    "timestamp": "2026-12-03T23:00:00+08:00",
+                    "group_openid": "GROUP_OPENID_TEST_GUIDE",
+                    "author": {
+                        "id": "USER_OPENID_TEST_GUIDE",
+                        "member_openid": "USER_OPENID_TEST_GUIDE",
+                    },
+                },
+            )
+        )
+        await send_usage_guide(qq_bot, qq_event)
+        self.assertEqual(qq_bot.send_to_group.await_count, 2)
+        msg1 = qq_bot.send_to_group.await_args_list[0].kwargs["message"]
+        msg2 = qq_bot.send_to_group.await_args_list[1].kwargs["message"]
+        self.assertTrue(any(seg.type == "file_image" for seg in msg1))
+        self.assertTrue(any(seg.type == "file_image" for seg in msg2))
+        self.assertIn("第一步", str(msg1))
+        self.assertIn("获取群内全部消息", str(msg2))
+        self.assertIn("机器人主动在群聊内发言", str(msg2))
 
 
 class ConfigManagerMyIdAndOpenIdAdminTests(unittest.IsolatedAsyncioTestCase):
