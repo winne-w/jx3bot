@@ -117,6 +117,7 @@ class JjcRankingService:
             refresh_seconds=getattr(cfg, "JJC_KUNGFU_REFRESH_SECONDS", 21600),
             max_stale_seconds=getattr(cfg, "JJC_KUNGFU_MAX_STALE_SECONDS", 86400),
             track_seconds=getattr(cfg, "JJC_KUNGFU_TRACK_SECONDS", 172800),
+            allow_expired_stale=bool(getattr(cfg, "JJC_KUNGFU_USE_EXPIRED_CACHE", 0)),
         )
 
     @staticmethod

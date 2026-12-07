@@ -257,6 +257,124 @@ class TestRankingTimeoutBreaker(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(kwargs["allow_remote"])
 
 
+class TestExpiredCacheReusePolicy(unittest.IsolatedAsyncioTestCase):
+    def test_allow_expired_stale_uses_expired_same_season_cache_and_rejects_other_seasons(self):
+        scope = make_scope("苍生铸世", 1762099200)
+        strict_policy = KungfuPolicy(scope, refresh_seconds=21600, max_stale_seconds=86400)
+        relaxed_policy = KungfuPolicy(
+            scope, refresh_seconds=21600, max_stale_seconds=86400, allow_expired_stale=True
+        )
+        now = 1796600000.0
+        # 48 hours old (> 24h max_stale_seconds)
+        expired_same_season = {
+            **scope,
+            "publish_version": 1,
+            "name": "离经易道",
+            "kungfu_id": 10028,
+            "requested_at": now - 172805,
+            "verified_at": now - 172800,
+        }
+        self.assertEqual(
+            strict_policy.evaluate(expired_same_season, now, valid_names={"离经易道"}),
+            {"freshness": "unknown", "reason": "expired"},
+        )
+        self.assertEqual(
+            relaxed_policy.evaluate(expired_same_season, now, valid_names={"离经易道"}),
+            {"freshness": "stale", "reason": None},
+        )
+
+        # Missing or wrong season must still be unknown -> forces sync fetch
+        self.assertEqual(
+            relaxed_policy.evaluate(None, now, valid_names={"离经易道"}),
+            {"freshness": "unknown", "reason": "missing"},
+        )
+        wrong_season = {**expired_same_season, "season_id": "旧赛季"}
+        self.assertEqual(
+            relaxed_policy.evaluate(wrong_season, now, valid_names={"离经易道"}),
+            {"freshness": "unknown", "reason": "scope_mismatch"},
+        )
+
+    async def test_resolve_ranking_kungfus_uses_expired_cache_and_registers_for_async_refresh(self):
+        import config as cfg
+        from src.services.jx3.jjc_kungfu_meta import get_jjc_kungfu_catalog
+
+        canonical_id = {item["name"]: item["id"] for item in get_jjc_kungfu_catalog()}["离经易道"]
+        scope = make_scope("苍生铸世", 1762099200)
+        policy = KungfuPolicy(
+            scope, refresh_seconds=21600, max_stale_seconds=86400, allow_expired_stale=True
+        )
+        now = 1796600000.0
+        expired_identity = {
+            "_id": "id_expired",
+            "server": "唯我独尊",
+            "name": "过期缓存角色",
+            "zone": "电信区",
+            "game_role_id": "20001",
+            "role_id": "20001",
+            "global_id": "888001",
+            "jjc_kungfu": {
+                **scope,
+                "publish_version": 1,
+                "name": "离经易道",
+                "kungfu_id": canonical_id,
+                "source": "indicator",
+                "requested_at": now - 200005,
+                "verified_at": now - 200000,
+            },
+        }
+        missing_identity = {
+            "_id": "id_missing",
+            "server": "唯我独尊",
+            "name": "无缓存角色",
+            "zone": "电信区",
+            "game_role_id": "20002",
+            "role_id": "20002",
+            "global_id": "888002",
+        }
+        identity_repo = MagicMock()
+        identity_repo.resolve_ranking_identities_batch = AsyncMock(
+            return_value=[expired_identity, missing_identity]
+        )
+        refresh_repo = MagicMock()
+        refresh_repo.register = AsyncMock()
+
+        service = JjcRankingService(
+            arena_time_tag_url="",
+            arena_ranking_url="",
+            match_detail_url="",
+            jjc_ranking_cache_duration=60,
+            kungfu_cache_duration=60,
+            current_season="苍生铸世",
+            current_season_start="2026-11-02",
+            kungfu_healer_list=["离经易道"],
+            kungfu_dps_list=["紫霞功"],
+            kungfu_pinyin_to_chinese={},
+            tuilan_request=lambda *a, **k: {},
+            identity_repo=identity_repo,
+            kungfu_refresh_repo=refresh_repo,
+            kungfu_policy=policy,
+        )
+
+        ranking_data = {
+            "data": [
+                {"personInfo": {"server": "唯我独尊", "roleName": "过期缓存角色", "zone": "电信区", "gameRoleId": "20001", "globalId": "888001"}},
+                {"personInfo": {"server": "唯我独尊", "roleName": "无缓存角色", "zone": "电信区", "gameRoleId": "20002", "globalId": "888002"}},
+            ]
+        }
+        with patch.object(cfg, "JJC_KUNGFU_REFRESH_ENABLED", 1), patch.object(
+            cfg, "JJC_RANKING_KUNGFU_CACHE_ENABLED", 1
+        ):
+            resolved = await service.resolve_ranking_kungfus(ranking_data, policy=policy, preserve_ranking_ids=True)
+
+        self.assertTrue(resolved["members"][0]["found"])
+        self.assertEqual(resolved["members"][0]["kungfu"], "离经易道")
+        self.assertEqual(resolved["members"][0]["kungfu_freshness"], "stale")
+        self.assertFalse(resolved["members"][1]["found"])
+        refresh_repo.register.assert_awaited_once()
+        registered_identities = refresh_repo.register.call_args.args[0]
+        self.assertEqual([item["_id"] for item in registered_identities], ["id_expired"])
+
+
 class TestRankingSingleFlightGuard(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_same_tag_rejected_and_released_after_completion(self):
         handlers = []
