@@ -17,6 +17,7 @@ class KungfuSpec:
     aliases: Tuple[str, ...]
     display_order: int
     in_jjc_catalog: bool = True
+    show_in_ranking_when_zero: bool = True
 
 
 KUNGFU_CATALOG: Tuple[KungfuSpec, ...] = (
@@ -136,6 +137,7 @@ KUNGFU_CATALOG: Tuple[KungfuSpec, ...] = (
         school="藏剑",
         aliases=("问水", "ws", "wsj"),
         display_order=13,
+        show_in_ranking_when_zero=False,
     ),
     KungfuSpec(
         id=10225,
@@ -470,6 +472,23 @@ def dps_names() -> List[str]:
 
 def tank_names() -> List[str]:
     return [spec.name for spec in KUNGFU_CATALOG if spec.category == "tank"]
+
+
+def ranking_lane_catalog() -> Dict[str, List[str]]:
+    """Return display-ordered kungfu names for ranking stats zero-count padding."""
+    ordered = sorted(KUNGFU_CATALOG, key=lambda spec: spec.display_order)
+    return {
+        "healer": [
+            spec.name
+            for spec in ordered
+            if spec.category == "healer" and spec.show_in_ranking_when_zero
+        ],
+        "dps": [
+            spec.name
+            for spec in ordered
+            if spec.category == "dps" and spec.show_in_ranking_when_zero
+        ],
+    }
 
 
 def category_for_name(name: Optional[str]) -> Optional[str]:

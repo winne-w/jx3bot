@@ -14,6 +14,7 @@ import config as cfg
 from src.api.response import error_response, success_response
 from src.services.jx3.singletons import jjc_ranking_inspect_service
 from src.services.jx3.jjc_peak_score_ranking import JjcPeakScoreRankingService
+from src.services.jx3.jjc_kungfu_meta import get_jjc_ranking_kungfu_meta
 from src.services.jx3.jjc_ranking_display import DisplayRequestError, public_display_member
 from src.services.jx3.jjc_seasons_cache import jjc_seasons_cache_service
 from src.services.jx3.jjc_ranking_stats_query import (
@@ -297,6 +298,12 @@ async def _read_snapshot_metadata_selected(action, season, page, page_size, with
             )
         )
         return success_response(mongo_timestamps)
+
+
+@router.get("/kungfu-catalog")
+async def get_kungfu_catalog() -> Dict[str, Any]:
+    """Return canonical kungfu catalog and ranking lane definitions."""
+    return success_response(get_jjc_ranking_kungfu_meta())
 
 
 @router.get("/ranking-stats")
