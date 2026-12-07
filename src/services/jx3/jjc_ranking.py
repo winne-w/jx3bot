@@ -460,6 +460,7 @@ class JjcRankingService:
         self, member: Dict[str, Any], identity: Optional[Dict[str, Any]],
         policy: KungfuPolicy, anchor: float, *, identity_enabled: bool,
         fallback_enabled: bool, round_context: Dict[str, Any], allow_cache_reuse: bool = False,
+        skip_live_query: bool = False,
     ) -> Dict[str, Any]:
         """Separate real-time publication failures from read-only historical evidence."""
         result = dict(member, classification_metadata_version=1)
@@ -477,7 +478,9 @@ class JjcRankingService:
                     if cached is not None:
                         logger.info("Ranking kungfu cache reused: rank={} stage=before_lock", member.get("rank"))
                         return cached
-                if round_context.get("upstream_timeout_breaker_open"):
+                if skip_live_query:
+                    outcome = {"status": "cooldown", "reason": "cache_only_mode"}
+                elif round_context.get("upstream_timeout_breaker_open"):
                     outcome = {
                         "status": "cooldown",
                         "reason": round_context.get("upstream_timeout_breaker_reason", "request_timeout"),
@@ -486,6 +489,8 @@ class JjcRankingService:
                     # Pass the original identity, preserving changes during lock waiting.
                     outcome = await self.kungfu_query_service.query_now_outcome(
                         identity, ranking_policy=policy, allow_cache_reuse=allow_cache_reuse)
+            elif skip_live_query:
+                outcome = {"status": "cooldown", "reason": "cache_only_mode"}
             elif round_context.get("upstream_timeout_breaker_open"):
                 outcome = {
                     "status": "cooldown",
@@ -616,7 +621,7 @@ class JjcRankingService:
         self, member: Dict[str, Any], identity: Optional[Dict[str, Any]],
         policy: KungfuPolicy, anchor: float, *, raw_player: Dict[str, Any], ranking_tag: Any,
         identity_enabled: bool, fallback_enabled: bool, round_context: Dict[str, Any],
-        allow_cache_reuse: bool = False,
+        allow_cache_reuse: bool = False, skip_live_query: bool = False,
     ) -> Dict[str, Any]:
         """Use an independent original-row history source after existing paths.
 
@@ -631,7 +636,7 @@ class JjcRankingService:
         result = await self._query_ranking_member_with_local_fallback(
             member, identity, policy, anchor, identity_enabled=identity_enabled,
             fallback_enabled=fallback_enabled, round_context=round_context,
-            allow_cache_reuse=allow_cache_reuse)
+            allow_cache_reuse=allow_cache_reuse, skip_live_query=skip_live_query)
         # Only the numeric ID supplied by this original ranking row has source
         # authority here. A current profile's ID must not revoke that row's
         # independent self-history source or be carried into its result.
@@ -1785,10 +1790,11 @@ class JjcRankingService:
                             kungfu_info, resolved["identities"][i], policy, anchor,
                             raw_player=player, ranking_tag=ranking_data.get("defaultWeek"),
                             identity_enabled=identity_enabled, fallback_enabled=fallback_enabled,
-                            round_context=round_context, allow_cache_reuse=use_local)
+                            round_context=round_context, allow_cache_reuse=use_local,
+                            skip_live_query=use_cached_kungfu)
                 elif use_local:
                     kungfu_info = resolved["members"][i]
-                    if not kungfu_info["found"]:
+                    if not kungfu_info["found"] and not use_cached_kungfu:
                         kungfu_info = await self._query_missing_ranking_kungfu(
                             kungfu_info, resolved["identities"][i], ranking_data, i + 1, policy)
                 else:

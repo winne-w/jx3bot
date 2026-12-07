@@ -172,6 +172,89 @@ class TestRankingTimeoutBreaker(unittest.IsolatedAsyncioTestCase):
         # Configured breaker threshold is 5: ranks 6 and 7 must skip query_now_outcome.
         self.assertEqual(kungfu_query_service.query_now_outcome.await_count, 5)
 
+    async def test_use_cached_kungfu_skips_live_query_and_uses_local_history_in_new_mode(self):
+        policy = KungfuPolicy(make_scope("苍生铸世", 1762099200))
+        identity = {
+            "_id": "id_cache_only",
+            "server": "唯我独尊",
+            "name": "测试角色",
+            "zone": "电信区",
+            "game_role_id": "10002",
+            "role_id": "10002",
+        }
+        member = {
+            "rank": 1,
+            "server": "唯我独尊",
+            "name": "测试角色",
+            "zone": "电信区",
+            "game_role_id": "10002",
+            "role_id": "10002",
+            "found": False,
+        }
+
+        identity_repo = MagicMock()
+        identity_repo.get_by_id = AsyncMock(return_value=dict(identity))
+
+        kungfu_query_service = MagicMock()
+        kungfu_query_service.cooldown_until = 0
+        kungfu_query_service.query_now_outcome = AsyncMock()
+
+        identity_evidence_service = MagicMock()
+        identity_evidence_service.resolve = AsyncMock(
+            return_value={
+                "status": "verified",
+                "global_id": "999002",
+                "canonical_identity_id": "id_cache_only",
+                "ranking_identity_evidence": {"source": "local_history"},
+            }
+        )
+
+        local_kungfu_service = MagicMock()
+        local_kungfu_service.resolve = AsyncMock(
+            return_value={"found": True, "kungfu": "紫霞功", "kungfu_freshness": "local_history"}
+        )
+
+        service = JjcRankingService(
+            arena_time_tag_url="",
+            arena_ranking_url="",
+            match_detail_url="",
+            jjc_ranking_cache_duration=60,
+            kungfu_cache_duration=60,
+            current_season="苍生铸世",
+            current_season_start="2026-11-02",
+            kungfu_healer_list=["离经易道"],
+            kungfu_dps_list=["紫霞功"],
+            kungfu_pinyin_to_chinese={},
+            tuilan_request=lambda *a, **k: {},
+            identity_repo=identity_repo,
+            kungfu_query_service=kungfu_query_service,
+            identity_evidence_service=identity_evidence_service,
+            local_kungfu_service=local_kungfu_service,
+            kungfu_policy=policy,
+        )
+
+        res = await service._query_ranking_member_with_personal_fallback(
+            member,
+            identity,
+            policy,
+            anchor=1796583610.0,
+            raw_player={"personInfo": {"roleName": "测试角色", "server": "唯我独尊", "gameRoleId": "10002"}},
+            ranking_tag=49,
+            identity_enabled=True,
+            fallback_enabled=True,
+            round_context={},
+            allow_cache_reuse=True,
+            skip_live_query=True,
+        )
+
+        self.assertTrue(res["found"])
+        self.assertEqual(res["kungfu"], "紫霞功")
+        self.assertEqual(res["kungfu_freshness"], "local_history")
+        self.assertEqual(kungfu_query_service.query_now_outcome.await_count, 0)
+        identity_evidence_service.resolve.assert_awaited_once()
+        _, kwargs = identity_evidence_service.resolve.call_args
+        self.assertFalse(kwargs["allow_remote"])
+
 
 class TestRankingSingleFlightGuard(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_same_tag_rejected_and_released_after_completion(self):
