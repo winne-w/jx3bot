@@ -31,6 +31,7 @@ class KungfuPolicy:
     refresh_seconds: int = 21600
     max_stale_seconds: int = 86400
     track_seconds: int = 172800
+    allow_expired_stale: bool = False
 
     def __post_init__(self) -> None:
         for value in (self.refresh_seconds, self.max_stale_seconds, self.track_seconds):
@@ -61,7 +62,7 @@ class KungfuPolicy:
             reason = "invalid_time"
         elif result["requested_at"] > result["verified_at"] or result["verified_at"] > now:
             reason = "invalid_time"
-        elif now - result["verified_at"] > self.max_stale_seconds:
+        elif not self.allow_expired_stale and now - result["verified_at"] > self.max_stale_seconds:
             reason = "expired"
         if reason:
             return {"freshness": "unknown", "reason": reason}
@@ -78,4 +79,5 @@ def policy_from_config() -> KungfuPolicy:
         refresh_seconds=cfg.JJC_KUNGFU_REFRESH_SECONDS,
         max_stale_seconds=cfg.JJC_KUNGFU_MAX_STALE_SECONDS,
         track_seconds=cfg.JJC_KUNGFU_TRACK_SECONDS,
+        allow_expired_stale=bool(getattr(cfg, "JJC_KUNGFU_USE_EXPIRED_CACHE", 0)),
     )
