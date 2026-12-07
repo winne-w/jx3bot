@@ -19,18 +19,26 @@ def register(
     generate_split_ranking_images: Callable[[Bot, Event, dict, str, bool], Awaitable[None]],
     generate_combined_ranking_image: Callable[[Bot, Event, dict, str, bool], Awaitable[None]],
 ) -> None:
+    active_tags: set[Optional[int]] = set()
+
     @zhanji_ranking_matcher.handle()
     async def zhanji_ranking_to_image(bot: Bot, event: Event) -> None:
+        acquired_tag = False
+        tag: Optional[int] = None
         try:
             message_text = event.get_plaintext().strip()
             tag_tokens = [token for token in message_text.split()[1:] if token.startswith("tag=")]
-            tag = None
             if tag_tokens:
                 value = tag_tokens[0][4:]
                 if len(tag_tokens) != 1 or not re.fullmatch(r"[0-9]+", value) or int(value) <= 0:
                     await bot.send(event, "tag 必须是正整数且只能指定一次，例如：竞技排名 tag=40")
                     return
                 tag = int(value)
+            if tag in active_tags:
+                await bot.send(event, "当前已有竞技排名统计正在进行中，请等待本轮完成后再试。")
+                return
+            active_tags.add(tag)
+            acquired_tag = True
             message_text_lower = message_text.lower()
             is_split_mode = "拆分" in message_text
             is_debug_mode = "debug" in message_text_lower
@@ -131,3 +139,6 @@ def register(
         except Exception as exc:
             logger.exception("战绩排名统计详细错误")
             await bot.send(event, f"战绩排名统计失败：{str(exc)}")
+        finally:
+            if acquired_tag:
+                active_tags.discard(tag)
