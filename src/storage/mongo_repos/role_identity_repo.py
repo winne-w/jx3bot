@@ -1063,6 +1063,27 @@ class RoleIdentityRepo:
                 source, now, profile_observed_at, profile_observed_match_time,
                 cache_repo=cache_repo, preserve_id=preserve_id,
             )
+            effective_gid = (result or {}).get("global_id") or existing.get("global_id") or global_id
+            if effective_gid and isinstance(result, dict):
+                try:
+                    from src.storage.mongo_repos.role_identity_changes_repo import (
+                        RoleIdentityChangesRepo,
+                        classify_identity_change,
+                        normalize_identity_snapshot,
+                    )
+
+                    before_snap = normalize_identity_snapshot(existing)
+                    after_snap = normalize_identity_snapshot(result)
+                    if classify_identity_change(before_snap, after_snap) is not None:
+                        await RoleIdentityChangesRepo(db=self._db).record_change(
+                            global_id=effective_gid,
+                            before=before_snap,
+                            after=after_snap,
+                            evidence_source=source,
+                            observed_at=profile_observed_match_time or now.timestamp(),
+                        )
+                except Exception:
+                    pass
             return result
 
         # 无已有身份 → 新建

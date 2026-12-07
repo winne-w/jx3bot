@@ -525,4 +525,16 @@ async def _ensure_indexes(db: AsyncIOMotorDatabase) -> None:
         name="idx_anchor_score_type_status",
     )
 
+    # role_identity_changes
+    await _safe_index(
+        "role_identity_changes",
+        [("global_id", 1), ("observed_at", -1)],
+        name="idx_global_id_observed_at",
+    )
+    await _safe_index(
+        "role_identity_changes",
+        [("before.server", 1), ("before.name", 1)],
+        name="idx_before_server_name",
+    )
+
     logger.info("MongoDB 索引初始化完成")
