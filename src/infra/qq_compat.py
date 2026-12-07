@@ -308,19 +308,49 @@ def build_bot_message(
     return msg
 
 
+async def _send_qq_proactive(bot: Any, event: Any, qq_message: Any) -> tuple[bool, Any]:
+    gid = get_group_id(event)
+    if gid and hasattr(bot, "send_to_group"):
+        return True, await bot.send_to_group(group_openid=gid, message=qq_message)
+    uid = get_user_id(event)
+    if uid and hasattr(bot, "send_to_c2c"):
+        return True, await bot.send_to_c2c(openid=uid, message=qq_message)
+    return False, None
+
+
 async def safe_bot_send(bot: Any, event: Any, message: Any) -> Any:
-    """Send a reply via bot.send, falling back to proactive group/c2c send on QQ Official when _reply_seq >= 5."""
+    """Send a reply via bot.send, falling back to proactive group/c2c send on QQ Official
+    when _reply_seq >= 5 or passive reply fails (e.g. >5min msg_id expiry)."""
     if is_qq_official_bot(bot):
         qq_message = convert_message_for_qq_official(message)
         reply_seq = getattr(event, "_reply_seq", 0)
-        if isinstance(reply_seq, int) and reply_seq >= 5:
-            gid = get_group_id(event)
-            if gid and hasattr(bot, "send_to_group"):
-                return await bot.send_to_group(group_openid=gid, message=qq_message)
-            uid = get_user_id(event)
-            if uid and hasattr(bot, "send_to_c2c"):
-                return await bot.send_to_c2c(openid=uid, message=qq_message)
-        return await bot.send(event, qq_message)
+        force_proactive = bool(getattr(event, "_proactive_fallback", False)) or (
+            isinstance(reply_seq, int) and reply_seq >= 5
+        )
+        if force_proactive:
+            sent, result = await _send_qq_proactive(bot, event, qq_message)
+            if sent:
+                return result
+        try:
+            return await bot.send(event, qq_message)
+        except Exception as exc:
+            sent, result = await _send_qq_proactive(bot, event, qq_message)
+            if sent:
+                try:
+                    setattr(event, "_proactive_fallback", True)
+                except Exception:
+                    pass
+                try:
+                    from nonebot import logger
+
+                    logger.warning(
+                        "QQ passive reply failed ({}), fell back to proactive send",
+                        exc,
+                    )
+                except Exception:
+                    pass
+                return result
+            raise
 
     return await bot.send(event, message)
 
