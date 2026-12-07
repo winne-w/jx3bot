@@ -9,6 +9,7 @@ import httpx
 
 import src.infra.http_client as http_client_mod
 from src.infra.http_client import HttpClient
+from src.infra.qq_compat import safe_bot_send
 from src.plugins.jx3bot_handlers.jjc_ranking import register as register_jjc_ranking
 from src.services.jx3.jjc_kungfu_policy import KungfuPolicy, make_scope
 from src.services.jx3.jjc_ranking import JjcRankingService
@@ -432,6 +433,34 @@ class TestRankingSingleFlightGuard(unittest.IsolatedAsyncioTestCase):
         await handler(bot, event)
         self.assertIn("image_sent", sent_messages)
         self.assertFalse(any("正在进行中" in str(m) for m in sent_messages))
+
+
+class TestSafeBotSendProactiveFallback(unittest.IsolatedAsyncioTestCase):
+    async def test_passive_reply_failure_falls_back_to_proactive_send_and_remembers(self):
+        from nonebot.adapters.qq import Bot as QQBot
+        from nonebot.adapters.qq.config import BotInfo
+
+        adapter = MagicMock()
+        adapter.get_name.return_value = "QQ"
+        qq_bot = MagicMock(spec=QQBot)
+        qq_bot.adapter = adapter
+        qq_bot.bot_info = BotInfo(id="102030", token="", secret="sec")
+        qq_bot.send = AsyncMock(side_effect=RuntimeError("passive reply expired"))
+        qq_bot.send_to_group = AsyncMock(return_value={"id": "proactive-1"})
+
+        event = SimpleNamespace(group_openid="GROUP_OPENID_EXPIRED", _reply_seq=1)
+
+        res1 = await safe_bot_send(qq_bot, event, "first-after-expiry")
+        self.assertEqual(res1, {"id": "proactive-1"})
+        self.assertEqual(qq_bot.send.await_count, 1)
+        self.assertEqual(qq_bot.send_to_group.await_count, 1)
+        self.assertTrue(getattr(event, "_proactive_fallback", False))
+
+        # Subsequent send on same event should go straight to proactive send without calling bot.send again.
+        res2 = await safe_bot_send(qq_bot, event, "second-after-expiry")
+        self.assertEqual(res2, {"id": "proactive-1"})
+        self.assertEqual(qq_bot.send.await_count, 1)
+        self.assertEqual(qq_bot.send_to_group.await_count, 2)
 
 
 if __name__ == "__main__":

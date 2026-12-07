@@ -5,6 +5,7 @@ from datetime import datetime
 from config import ADMIN_QQ
 from nonebot import on_command
 from nonebot.params import CommandArg
+from src.infra.qq_compat import get_user_id, is_admin_user
 from src.storage.mongo_repos.announcement_repo import AnnouncementRepo
 
 _announcement_repo = AnnouncementRepo()
@@ -15,8 +16,8 @@ announcement_add_cmd = on_command("公告添加", priority=5)
 
 @announcement_add_cmd.handle()
 async def handle_announcement_add(event, args=CommandArg()):
-    user_id = event.get_user_id()
-    if int(user_id) not in ADMIN_QQ:
+    user_id = get_user_id(event)
+    if not is_admin_user(user_id, ADMIN_QQ):
         await announcement_add_cmd.finish("您没有权限管理公告")
 
     arg_text = args.extract_plain_text().strip()
@@ -48,8 +49,8 @@ announcement_list_cmd = on_command("公告列表", priority=5)
 
 @announcement_list_cmd.handle()
 async def handle_announcement_list(event):
-    user_id = event.get_user_id()
-    if int(user_id) not in ADMIN_QQ:
+    user_id = get_user_id(event)
+    if not is_admin_user(user_id, ADMIN_QQ):
         await announcement_list_cmd.finish("您没有权限管理公告")
 
     result = await _announcement_repo.list_paginated(cursor=None, limit=5)
@@ -78,8 +79,8 @@ announcement_delete_cmd = on_command("公告删除", priority=5)
 
 @announcement_delete_cmd.handle()
 async def handle_announcement_delete(event, args=CommandArg()):
-    user_id = event.get_user_id()
-    if int(user_id) not in ADMIN_QQ:
+    user_id = get_user_id(event)
+    if not is_admin_user(user_id, ADMIN_QQ):
         await announcement_delete_cmd.finish("您没有权限管理公告")
 
     announcement_id = args.extract_plain_text().strip()

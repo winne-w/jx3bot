@@ -6,6 +6,12 @@ from nonebot.plugin import require
 require("nonebot_plugin_apscheduler")
 
 from src.infra.email_notify import send_email_via_163
+from src.infra.qq_compat import (
+    is_onebot_bot,
+    is_onebot_push_enabled,
+    select_bot_for_user,
+    send_private_message_compat,
+)
 from src.utils.tuilan_auth_alert import clear_runtime_handlers, register_alert_handlers
 from . import commands as _commands  # noqa: F401
 from . import jobs as _jobs  # noqa: F401
@@ -20,17 +26,34 @@ __all__ = ["driver", "init", "log_startup", "set_bot_initialized"]
 
 async def _send_admin_qq_alert(message: str) -> bool:
     bots = getattr(get_driver(), "bots", None) or {}
-    bot = next(iter(bots.values()), None)
-    admin_qqs = list(getattr(cfg, "ADMIN_QQ", []) or [])
-    if bot is None or not admin_qqs:
+    if not bots:
         return False
+
+    admin_qqs = list(getattr(cfg, "ADMIN_QQ", []) or []) if is_onebot_push_enabled(cfg) else []
+    admin_openids = list(getattr(cfg, "ADMIN_OPENIDS", []) or [])
+    targets = []
+    for item in admin_qqs:
+        s = str(item).strip()
+        if s:
+            targets.append((int(s) if s.isdigit() else s, "onebot" if s.isdigit() else "qq"))
+    for openid in admin_openids:
+        s = str(openid).strip()
+        if s:
+            targets.append((s, "qq"))
+
+    if not targets:
+        return False
+
     sent_any = False
-    for admin_qq in admin_qqs:
+    for admin_id, hint in targets:
+        target_bot = select_bot_for_user(admin_id, adapter_hint=hint, bots=bots)
+        if target_bot is None:
+            continue
         try:
-            await bot.send_private_msg(user_id=int(admin_qq), message=message)
+            await send_private_message_compat(target_bot, admin_id, message)
             sent_any = True
         except Exception as exc:
-            logger.warning(f"status_monitor 私聊管理员 {admin_qq} 失败: {exc}")
+            logger.warning(f"status_monitor 私聊管理员 {admin_id} 失败: {exc}")
     return sent_any
 
 
@@ -52,4 +75,5 @@ async def shutdown() -> None:
 
 @driver.on_bot_connect
 async def _on_bot_connect(bot) -> None:
-    _jobs.set_bot_initialized(True)
+    if is_onebot_bot(bot):
+        _jobs.set_bot_initialized(True)

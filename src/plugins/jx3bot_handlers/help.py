@@ -5,8 +5,14 @@ from datetime import datetime
 from typing import Any, Awaitable, Callable
 
 from jinja2 import Environment
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
+from nonebot.exception import FinishedException
 
+from src.infra.qq_compat import get_group_id, is_onebot_bot
 from src.renderers.jx3.image import render_and_send_template_image
 
 
@@ -20,17 +26,23 @@ def register(
     format_time_duration: Callable[[float], str],
 ) -> None:
     @help_matcher.handle()
-    async def handle_help(bot: Bot, event: GroupMessageEvent) -> None:
-        gid = str(event.group_id)
+    async def handle_help(bot: Bot, event: Event) -> None:
+        gid = get_group_id(event)
+        if not gid:
+            await help_matcher.finish("该命令仅支持群聊使用")
         try:
             cfg = await load_groups(group_config_file)
             if gid not in cfg:
                 await help_matcher.finish("本群未绑定任何服务器")
 
             config = cfg[gid]
-            group_info = await bot.get_group_info(group_id=event.group_id)
-            group_name = group_info.get("group_name", "未知群名")
-            group_avatar_url = f"http://p.qlogo.cn/gh/{event.group_id}/{event.group_id}/100"
+            if is_onebot_bot(bot) and gid.isdigit() and hasattr(bot, "get_group_info"):
+                group_info = await bot.get_group_info(group_id=int(gid))
+                group_name = group_info.get("group_name", "未知群名")
+                group_avatar_url = f"http://p.qlogo.cn/gh/{gid}/{gid}/100"
+            else:
+                group_name = "当前群聊"
+                group_avatar_url = ""
 
             now = time.time()
             uptime = now - bot_status["startup_time"]
@@ -79,5 +91,7 @@ def register(
                 width=760,
                 height="ck",
             )
+        except FinishedException:
+            raise
         except Exception as e:
             await help_matcher.finish(f"获取帮助信息失败：{str(e)}")

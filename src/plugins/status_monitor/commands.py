@@ -1,13 +1,20 @@
+from __future__ import annotations
+
 import time
 from typing import Any, Dict, Optional
 
 import httpx
 from nonebot import on_command, on_regex
 from nonebot import logger
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
 from nonebot.exception import FinishedException
 from nonebot.params import CommandArg
 
+from src.infra.qq_compat import get_group_id, get_user_id, send_private_message_compat
 from src.services.jx3.singletons import group_config_repo
 from src.services.jx3.server_status import select_server_status
 
@@ -53,20 +60,22 @@ def _format_server_status(status):
 
 
 # 查魔盒奖励
-gte_cmd = on_regex(r"^\s*奖励\s*$", priority=5)
+codes_cmd = on_regex(r"^\s*/?奖励\s*$", priority=5)
 
 
-@gte_cmd.handle()
-async def handle_codes(event: GroupMessageEvent):
+@codes_cmd.handle()
+async def handle_codes(event: Event):
+    if not get_group_id(event):
+        return
     try:
         response = await get_jx3box_data()
         if not response or "data" not in response or "list" not in response["data"]:
-            await gte_cmd.finish("暂无可用兑换码，请稍后再试")
+            await codes_cmd.finish("暂无可用兑换码，请稍后再试")
             return
 
         codes = response["data"]["list"]
         if not codes:
-            await gte_cmd.finish("当前没有可用的兑换码")
+            await codes_cmd.finish("当前没有可用的兑换码")
             return
 
         reply_msg = ""
@@ -76,7 +85,7 @@ async def handle_codes(event: GroupMessageEvent):
             created_at = code.get("created_at", "").replace("T", " ").replace("Z", "")
             reply_msg += f"{i + 1}. 奖励: {desc}\n   兑换码: {title}\n   创建时间: {created_at}\n\n"
 
-        await gte_cmd.finish(reply_msg)
+        await codes_cmd.finish(reply_msg)
     except FinishedException:
         raise
     except Exception as e:
@@ -84,13 +93,15 @@ async def handle_codes(event: GroupMessageEvent):
 
 
 # 查询日常
-gte_cmd = on_regex(r"^\s*日常\s*$", priority=5)
+gte_cmd = on_regex(r"^\s*/?日常\s*$", priority=5)
 
 
 @gte_cmd.handle()
-async def handle_daily(event: GroupMessageEvent):
+async def handle_daily(event: Event):
+    gid = get_group_id(event)
+    if not gid:
+        return
     try:
-        gid = str(event.group_id)
         cfg = await group_config_repo.load()
 
         if gid not in cfg:
@@ -118,13 +129,15 @@ async def handle_daily(event: GroupMessageEvent):
 
 
 # 主动查询开服
-gtekf_cmd = on_regex(r"^\s*开服\s*$", priority=5)
+gtekf_cmd = on_regex(r"^\s*/?开服\s*$", priority=5)
 
 
 @gtekf_cmd.handle()
-async def handle_kf_query(event: GroupMessageEvent):
+async def handle_kf_query(event: Event):
+    gid = get_group_id(event)
+    if not gid:
+        return
     try:
-        gid = str(event.group_id)
         cfg = await group_config_repo.load()
 
         if gid not in cfg:
@@ -250,9 +263,11 @@ def _register_push_toggle(
     cmd = on_command(command_name, priority=5)
 
     @cmd.handle()
-    async def _handle_toggle(event: GroupMessageEvent, args=CommandArg()):
+    async def _handle_toggle(event: Event, args=CommandArg()):
+        gid = get_group_id(event)
+        if not gid:
+            await cmd.finish("该命令仅支持群聊使用")
         cfg = await group_config_repo.load()
-        gid = str(event.group_id)
         status = args.extract_plain_text().strip()
 
         if not status:
@@ -291,7 +306,10 @@ bind_cmd = on_command("绑定", priority=5)
 
 
 @bind_cmd.handle()
-async def handle_bind(event: GroupMessageEvent, args=CommandArg()):
+async def handle_bind(event: Event, args=CommandArg()):
+    gid = get_group_id(event)
+    if not gid:
+        await bind_cmd.finish("该命令仅支持群聊使用")
     server = args.extract_plain_text().strip()
     if not server:
         await bind_cmd.finish("用法: /绑定 服务器名")
@@ -303,7 +321,6 @@ async def handle_bind(event: GroupMessageEvent, args=CommandArg()):
             await bind_cmd.finish(f"服务器 {server} 不存在")
 
     cfg = await group_config_repo.load()
-    gid = str(event.group_id)
     cfg[gid] = {
         "servers": server,
         "开服推送": True,
@@ -325,9 +342,11 @@ unbind_cmd = on_command("解绑", aliases={"解除绑定"}, priority=5)
 
 
 @unbind_cmd.handle()
-async def handle_unbind(event: GroupMessageEvent):
+async def handle_unbind(event: Event):
+    gid = get_group_id(event)
+    if not gid:
+        await unbind_cmd.finish("该命令仅支持群聊使用")
     cfg = await group_config_repo.load()
-    gid = str(event.group_id)
 
     if gid not in cfg:
         await unbind_cmd.finish("当前群未绑定任何服务器")
@@ -343,8 +362,10 @@ list_cmd = on_command("查看绑定", aliases={"服务器列表"}, priority=5)
 
 
 @list_cmd.handle()
-async def handle_list(event: GroupMessageEvent):
-    gid = str(event.group_id)
+async def handle_list(event: Event):
+    gid = get_group_id(event)
+    if not gid:
+        await list_cmd.finish("该命令仅支持群聊使用")
     cfg = await group_config_repo.load()
 
     if gid not in cfg:
@@ -385,8 +406,12 @@ reg_cmd = on_command("注册", priority=5)
 
 
 @reg_cmd.handle()
-async def handle_register(bot: Bot, event: GroupMessageEvent):
-    user_id = str(event.user_id)
+async def handle_register(bot: Bot, event: Event):
+    if not get_group_id(event):
+        await reg_cmd.finish("该命令仅支持群聊使用")
+    user_id = get_user_id(event)
+    if not user_id or not user_id.isdigit():
+        await reg_cmd.finish("当前平台暂不支持自助获取 QQ 号注册云音乐账号，请联系管理员手动开通")
 
     await reg_cmd.send("正在处理注册请求，请稍候...")
 
@@ -397,9 +422,10 @@ async def handle_register(bot: Bot, event: GroupMessageEvent):
 
     if success:
         try:
-            await bot.send_private_msg(
-                user_id=int(user_id),
-                message=(
+            await send_private_message_compat(
+                bot,
+                int(user_id),
+                (
                     "恭喜，注册成功！以下是您的账号信息：\n"
                     f"用户名: {result.get('username')}\n"
                     f"密码: {result.get('password')}\n"

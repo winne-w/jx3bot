@@ -3,7 +3,11 @@ from __future__ import annotations
 from typing import Any, Annotated
 
 from jinja2 import Environment
-from nonebot.adapters.onebot.v11 import Bot, Event, Message, MessageSegment
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
 from nonebot.params import RegexGroup
 
 from config import API_URLS, TICKET, TOKEN
@@ -27,6 +31,13 @@ from src.utils.time_format import format_minutes_seconds
 from src.utils.time_utils import time_ago_filter, time_ago_fenzhong, timestamp_jjc
 
 
+def _event_group_id(event: Any) -> Any:
+    group_openid = getattr(event, "group_openid", None)
+    if group_openid is not None and str(group_openid).strip():
+        return str(group_openid).strip()
+    return getattr(event, "group_id", None)
+
+
 def register(
     *,
     env: Environment,
@@ -42,13 +53,10 @@ def register(
         bot: Bot, event: Event, foo: Annotated[tuple[Any, ...], RegexGroup()]
     ) -> None:
         try:
-            server, role_name = await resolve_server_and_name(foo, group_id=getattr(event, "group_id", None))
+            server, role_name = await resolve_server_and_name(foo, group_id=_event_group_id(event))
             items = await fetch_jx3api_or_raise(url=API_URLS["烟花查询"], server=server, name=role_name, token=TOKEN)
         except CommandContextError as exc:
-            if exc.at_user:
-                await bot.send(event, MessageSegment.at(event.user_id) + Message(exc.message))
-            else:
-                await bot.send(event, Message(exc.message))
+            await send_text(bot, event, exc.message, at_user=exc.at_user)
             return
 
         spec = build_yanhua_spec(
@@ -76,7 +84,7 @@ def register(
         bot: Bot, event: Event, foo: Annotated[tuple[Any, ...], RegexGroup()]
     ) -> None:
         try:
-            server, role_name = await resolve_server_and_name(foo, group_id=getattr(event, "group_id", None))
+            server, role_name = await resolve_server_and_name(foo, group_id=_event_group_id(event))
             items = await fetch_jx3api_or_raise(
                 url=API_URLS["奇遇查询"],
                 server=server,
@@ -85,10 +93,7 @@ def register(
                 ticket=TICKET,
             )
         except CommandContextError as exc:
-            if exc.at_user:
-                await bot.send(event, MessageSegment.at(event.user_id) + Message(exc.message))
-            else:
-                await bot.send(event, Message(exc.message))
+            await send_text(bot, event, exc.message, at_user=exc.at_user)
             return
 
         spec = build_qiyu_spec(
@@ -121,7 +126,7 @@ def register(
                 command = parse_equipment_command(foo[0], server_names=equipment_server_names())
             else:
                 command = EquipmentCommand(foo[1] if foo[0] is None else None, foo[2] if foo[0] is None else foo[0])
-            server, role_name = await resolve_server_and_name(command.identity_groups(), group_id=getattr(event, "group_id", None))
+            server, role_name = await resolve_server_and_name(command.identity_groups(), group_id=_event_group_id(event))
             items = await fetch_equipment_query(server=server, name=role_name, kungfu=command.kungfu,
                                                 equip_type=command.equip_type, fetch=fetch_jx3api_or_raise)
         except CommandContextError as exc:
@@ -148,7 +153,7 @@ def register(
         bot: Bot, event: Event, foo: Annotated[tuple[Any, ...], RegexGroup()]
     ) -> None:
         try:
-            server, role_name = await resolve_server_and_name(foo, group_id=getattr(event, "group_id", None))
+            server, role_name = await resolve_server_and_name(foo, group_id=_event_group_id(event))
             items = await fetch_jx3api_or_raise(
                 url=API_URLS["竞技查询"],
                 server=server,
@@ -157,10 +162,7 @@ def register(
                 ticket=TICKET,
             )
         except CommandContextError as exc:
-            if exc.at_user:
-                await bot.send(event, MessageSegment.at(event.user_id) + Message(exc.message))
-            else:
-                await bot.send(event, Message(exc.message))
+            await send_text(bot, event, exc.message, at_user=exc.at_user)
             return
 
         spec, error_text = build_jjc_spec_or_text(
@@ -195,10 +197,11 @@ def register(
     async def fuben_to_image(
         bot: Bot, event: Event, foo: Annotated[tuple[Any, ...], RegexGroup()]
     ) -> None:
-        await bot.send(
+        await send_text(
+            bot,
             event,
-            MessageSegment.at(event.user_id)
-            + Message("\n副本查询接口暂不可用：JX3API 当前没有可用的团队 CD 接口，暂时无法查询副本/秘境。"),
+            "\n副本查询接口暂不可用：JX3API 当前没有可用的团队 CD 接口，暂时无法查询副本/秘境。",
+            at_user=True,
         )
 
     if online_matcher is not None:
@@ -207,7 +210,7 @@ def register(
             bot: Bot, event: Event, foo: Annotated[tuple[Any, ...], RegexGroup()]
         ) -> None:
             try:
-                server, role_name = await resolve_server_and_name(foo, group_id=getattr(event, "group_id", None))
+                server, role_name = await resolve_server_and_name(foo, group_id=_event_group_id(event))
             except CommandContextError as exc:
                 await send_text(bot, event, exc.message, at_user=exc.at_user)
                 return

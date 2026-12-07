@@ -4,10 +4,15 @@ import time
 from typing import Any, Annotated
 
 from jinja2 import Environment
-from nonebot.adapters.onebot.v11 import Bot, Event, Message, MessageSegment
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
 from nonebot.params import RegexGroup
 
 from config import SESSION_TIMEOUT, TICKET, TOKEN, API_URLS
+from src.infra.qq_compat import get_group_id, get_user_id
 from src.renderers.jx3.image import render_template_image, send_image, send_text
 from src.services.jx3.command_context import (
     CommandContextError,
@@ -94,17 +99,14 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
             height="ck",
         )
         await send_image(bot, event, image_bytes, at_user=False, prefix="   资历总览")
-        await bot.send(
-            event,
-            MessageSegment.at(event.user_id) + Message(f"   请在{SESSION_TIMEOUT}秒内回复数字选择要查看的项目"),
-        )
+        await send_text(bot, event, f"   请在{SESSION_TIMEOUT}秒内回复数字选择要查看的项目", at_user=True)
 
     async def navigate_to_path(bot: Bot, event: Event, user_id: str) -> None:
         current_data = get_current_data(user_id)
         path = user_sessions[user_id]["nav_path"]
 
         if not current_data:
-            await bot.send(event, Message("   无法导航到请求的路径，请返回首页"))
+            await send_text(bot, event, "   无法导航到请求的路径，请返回首页", at_user=False)
             return
 
         current_location = " > ".join(path)
@@ -189,11 +191,12 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
 
         if is_second_level:
             user_sessions[user_id]["nav_path"] = [user_sessions[user_id]["nav_path"][0]]
-            await bot.send(event, Message(f"   已自动返回到第一层: {user_sessions[user_id]['nav_path'][0]}"))
-            await bot.send(
+            await send_text(bot, event, f"   已自动返回到第一层: {user_sessions[user_id]['nav_path'][0]}", at_user=False)
+            await send_text(
+                bot,
                 event,
-                MessageSegment.at(event.user_id)
-                + Message(f"   请在{SESSION_TIMEOUT}秒内回复数字选择要查看的项目！输入：0 返回"),
+                f"   请在{SESSION_TIMEOUT}秒内回复数字选择要查看的项目！输入：0 返回",
+                at_user=True,
             )
 
     async def display_subitems(
@@ -219,7 +222,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
                     await display_item_details(bot, event, user_id, key, item)
             if len(user_sessions[user_id]["nav_path"]) > 0:
                 user_sessions[user_id]["nav_path"].pop()
-            await bot.send(event, Message(f"   {selected_key} 子项目数量不足，已返回上一级"))
+            await send_text(bot, event, f"   {selected_key} 子项目数量不足，已返回上一级", at_user=False)
             return
 
         tongji = [0, 0, 0, 0, 0, 0]
@@ -254,22 +257,23 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
         if is_second_level:
             user_sessions[user_id]["nav_path"] = [user_sessions[user_id]["nav_path"][0]]
 
-        await bot.send(
+        await send_text(
+            bot,
             event,
-            MessageSegment.at(event.user_id)
-            + Message(f" 请在{SESSION_TIMEOUT}秒内回复数字查看秘境详情！输入：0 返回总览"),
+            f" 请在{SESSION_TIMEOUT}秒内回复数字查看秘境详情！输入：0 返回总览",
+            at_user=True,
         )
 
     @zili_matcher.handle()
     async def zili_to_image(
         bot: Bot, event: Event, foo: Annotated[tuple[Any, ...], RegexGroup()]
     ) -> None:
-        user_id = str(event.user_id)
+        user_id = get_user_id(event)
         if user_id in SEARCH_RESULTS:
             del SEARCH_RESULTS[user_id]
 
         try:
-            server, role_name = await resolve_server_and_name(foo, group_id=getattr(event, "group_id", None))
+            server, role_name = await resolve_server_and_name(foo, group_id=get_group_id(event))
             items = await fetch_jx3api_or_raise(
                 url=API_URLS["资历查询"],
                 server=server,
@@ -279,17 +283,15 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
                 zili=3,
             )
         except CommandContextError as exc:
-            if exc.at_user:
-                await bot.send(event, MessageSegment.at(event.user_id) + Message(exc.message))
-            else:
-                await bot.send(event, Message(exc.message))
+            await send_text(bot, event, exc.message, at_user=exc.at_user)
             return
 
         if not items.get("data"):
-            await bot.send(
+            await send_text(
+                bot,
                 event,
-                MessageSegment.at(event.user_id)
-                + Message(f"   查询结果: {server}，{role_name}，难道根本没有资历？"),
+                f"   查询结果: {server}，{role_name}，难道根本没有资历？",
+                at_user=True,
             )
             return
 
@@ -337,8 +339,11 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
 
         expiry_time = time.time() + SESSION_TIMEOUT
         user_sessions[user_id] = {"expiry_time": expiry_time, "data": my_dict, "items": itemss, "nav_shown": False}
-        await bot.send(
-            event, MessageSegment.at(event.user_id) + Message(f"   请在{SESSION_TIMEOUT}秒内回复数字选择要查看的项目")
+        await send_text(
+            bot,
+            event,
+            f"   请在{SESSION_TIMEOUT}秒内回复数字选择要查看的项目",
+            at_user=True,
         )
         user_sessions[user_id]["nav_shown"] = True
 
@@ -346,7 +351,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
     async def handle_zili_choice(
         bot: Bot, event: Event, choice: Annotated[tuple[Any, ...], RegexGroup()]
     ) -> None:
-        user_id = str(event.user_id)
+        user_id = get_user_id(event)
         if user_id not in user_sessions:
             return
 
@@ -356,7 +361,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
         current_time = time.time()
         if current_time > user_sessions[user_id]["expiry_time"]:
             del user_sessions[user_id]
-            await bot.send(event, MessageSegment.at(event.user_id) + Message("   操作已超时，请重新输入资历 ID 查询"))
+            await send_text(bot, event, "   操作已超时，请重新输入资历 ID 查询", at_user=True)
             return
 
         number = choice[0]
@@ -368,10 +373,10 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
                 else:
                     await navigate_to_path(bot, event, user_id)
                 return
-            await bot.send(event, Message("   已经在顶层目录，无法返回上一级"))
+            await send_text(bot, event, "   已经在顶层目录，无法返回上一级", at_user=False)
             return
         if number in ("0", "home"):
-            await bot.send(event, Message("已返回资历分布，请输入1-20选择要查看的项目！"))
+            await send_text(bot, event, "已返回资历分布，请输入1-20选择要查看的项目！", at_user=False)
             if "nav_path" in user_sessions[user_id]:
                 user_sessions[user_id]["nav_path"] = []
             return
@@ -381,7 +386,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
             current_data = get_current_data(user_id)
             keys = list(current_data.keys())
             if index >= len(keys) or index < 0:
-                await bot.send(event, Message(f"   无效的选择，请输入1-{len(keys)}之间的数字"))
+                await send_text(bot, event, f"   无效的选择，请输入1-{len(keys)}之间的数字", at_user=False)
                 return
 
             selected_key = keys[index]
@@ -396,7 +401,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
                 if selected_key == "秘境分布":
                     items_data = items["data"]["data"]["dungeons"]
                     if not check_valid_items(items_data):
-                        await bot.send(event, Message(f"   {selected_key} 没有可用的子项目，无法进入"))
+                        await send_text(bot, event, f"   {selected_key} 没有可用的子项目，无法进入", at_user=False)
                         return
                     has_subitems = True
                 elif selected_key == "地图分布":
@@ -440,7 +445,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
                             f"   {i}. {key}\n" for i, key in enumerate(data_keys, 1)
                         )
                         nav_text += "   请输入数字选择要查看的项目"
-                        await bot.send(event, Message(nav_text))
+                        await send_text(bot, event, nav_text, at_user=False)
                         user_sessions[user_id]["nav_shown"] = True
 
                     user_sessions[user_id]["expiry_time"] = time.time() + SESSION_TIMEOUT
@@ -455,7 +460,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
                                 f"   {i}. {key}\n" for i, key in enumerate(data_keys, 1)
                             )
                             nav_text += "   请输入数字选择要查看的项目"
-                            await bot.send(event, Message(nav_text))
+                            await send_text(bot, event, nav_text, at_user=False)
                             user_sessions[user_id]["nav_shown"] = True
                         user_sessions[user_id]["expiry_time"] = time.time() + SESSION_TIMEOUT
                         return
@@ -499,7 +504,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
                             f"   {i}. {key}\n" for i, key in enumerate(data_keys, 1)
                         )
                         nav_text += "   请输入数字选择要查看的项目"
-                        await bot.send(event, Message(nav_text))
+                        await send_text(bot, event, nav_text, at_user=False)
                         user_sessions[user_id]["nav_shown"] = True
 
                     user_sessions[user_id]["expiry_time"] = time.time() + SESSION_TIMEOUT
@@ -555,7 +560,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
                     data_keys = list(user_sessions[user_id]["data"].keys())
                     nav_text = "   可选项：\n" + "".join(f"   {i}. {key}\n" for i, key in enumerate(data_keys, 1))
                     nav_text += "   请输入数字选择要查看的项目"
-                    await bot.send(event, Message(nav_text))
+                    await send_text(bot, event, nav_text, at_user=False)
                     user_sessions[user_id]["expiry_time"] = time.time() + SESSION_TIMEOUT
                     return
 
@@ -565,7 +570,7 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
                     temp_data = temp_data.get(p, {})
                 items_data = temp_data.get(selected_key, {})
                 if not check_valid_items(items_data):
-                    await bot.send(event, Message(f"   {selected_key} 没有可用的子项目，无法进入"))
+                    await send_text(bot, event, f"   {selected_key} 没有可用的子项目，无法进入", at_user=False)
                     user_sessions[user_id]["expiry_time"] = time.time() + SESSION_TIMEOUT
                     return
                 has_subitems = True
@@ -579,6 +584,6 @@ def register(zili_matcher: Any, zili_choice_matcher: Any, env: Environment, *, m
 
             user_sessions[user_id]["expiry_time"] = time.time() + SESSION_TIMEOUT
         except ValueError:
-            await bot.send(event, Message("   请输入有效的数字序号"))
+            await send_text(bot, event, "   请输入有效的数字序号", at_user=False)
         except Exception as e:
             await send_text(bot, event, f"   处理失败: {str(e)}", at_user=True)

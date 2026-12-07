@@ -2,17 +2,22 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from nonebot.adapters.onebot.v11 import Bot, Event
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
 
+from src.infra.qq_compat import get_user_id, is_admin_user, safe_bot_send
 from src.services.jx3.jjc_match_data_sync import resolve_queue_sync_until_time
 
 
-def register(matcher: Any, sync_service: Any, admin_qq: List[int]) -> None:
+def register(matcher: Any, sync_service: Any, admin_qq: List[Any]) -> None:
     @matcher.handle()
     async def jjc_sync_admin(bot: Bot, event: Event) -> None:
-        user_id = int(event.user_id)
-        if user_id not in admin_qq:
-            await bot.send(event, "无权限：仅管理员可执行 JJC 同步管理命令")
+        user_id = get_user_id(event)
+        if not is_admin_user(user_id, admin_qq):
+            await safe_bot_send(bot, event, "无权限：仅管理员可执行 JJC 同步管理命令")
             return
 
         text = event.get_plaintext().strip()
@@ -34,7 +39,7 @@ def register(matcher: Any, sync_service: Any, admin_qq: List[int]) -> None:
         elif text.startswith("/jjc同步单人"):
             await _cmd_sync_single(bot, event, sync_service, text)
         else:
-            await bot.send(event, "未知命令。支持: /jjc同步添加 /jjc同步开始 /jjc同步优先级 /jjc同步状态 /jjc同步暂停 /jjc同步恢复 /jjc同步重置 /jjc同步单人")
+            await safe_bot_send(bot, event, "未知命令。支持: /jjc同步添加 /jjc同步开始 /jjc同步优先级 /jjc同步状态 /jjc同步暂停 /jjc同步恢复 /jjc同步重置 /jjc同步单人")
 
 
 async def _parse_add_args(text: str):
@@ -345,7 +350,7 @@ async def _cmd_priority(bot: Bot, event: Event, svc: Any, text: str) -> None:
         server=server,
         name=name,
         priority=priority,
-        updated_by=str(getattr(event, "user_id", "")) or None,
+        updated_by=get_user_id(event) or None,
     )
     if result.get("error"):
         await bot.send(event, f"优先级调整失败：{result.get('message', 'unknown_error')}")

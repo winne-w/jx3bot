@@ -6,8 +6,13 @@ from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
 from jinja2 import Environment
 from nonebot import logger
-from nonebot.adapters.onebot.v11 import Bot, Event, MessageSegment
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
 
+from src.infra.qq_compat import build_bot_message, safe_bot_send
 from src.services.jx3.weapon_quality import extract_member_weapon_name, is_jjc_legendary_weapon
 
 _SPLIT_RANKING_TEMPLATE = "竞技场心法排名_分段.html"
@@ -179,8 +184,9 @@ async def send_combined_ranking_image(
         week_info=week_info,
         show_legendary=show_legendary,
     )
-    await bot.send(event, MessageSegment.image(payload["image_bytes"]))
-    await bot.send(
+    await safe_bot_send(bot, event, build_bot_message(bot, image=payload["image_bytes"]))
+    await safe_bot_send(
+        bot,
         event,
         f"统计完成！共处理 {payload['total_valid_data']} 条有效数据（{payload['processed_label']}），统计范围：{payload['scope_desc']}",
     )
@@ -244,7 +250,7 @@ async def send_split_ranking_images(
                 width=760,
                 height="ck",
             )
-            await bot.send(event, MessageSegment.image(image_bytes))
+            await safe_bot_send(bot, event, build_bot_message(bot, image=image_bytes))
             images_sent += 1
             if i < len(ranking_configs):
                 import asyncio
@@ -252,13 +258,14 @@ async def send_split_ranking_images(
                 await asyncio.sleep(1)
         except Exception as exc:
             logger.exception(f"生成{config['name']}图片失败")
-            await bot.send(event, f"生成{config['name']}图片失败: {str(exc)}")
+            await safe_bot_send(bot, event, f"生成{config['name']}图片失败: {str(exc)}")
 
     processed_key = "top_1000" if has_top_1000 else "top_200"
     total_valid_data = (stats.get(processed_key, {}) or {}).get("total_valid_count", 0) or 0
     processed_label = "前1000名" if has_top_1000 else "前200名"
 
-    await bot.send(
+    await safe_bot_send(
+        bot,
         event,
         f"拆分统计完成！共处理 {total_valid_data} 条有效数据（{processed_label}），已生成{images_sent}张详细排名图",
     )
