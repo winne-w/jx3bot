@@ -1748,6 +1748,35 @@
             "幽罗引": "10821",
         };
 
+        const laneKungfuCatalog = {
+            healer: ["离经易道", "云裳心经", "补天诀", "相知", "灵素"],
+            dps: [
+                "易筋经",
+                "紫霞功",
+                "太虚剑意",
+                "花间游",
+                "傲血战意",
+                "冰心诀",
+                "毒经",
+                "山居剑意",
+                "天罗诡道",
+                "惊羽诀",
+                "分山劲",
+                "笑尘诀",
+                "焚影圣诀",
+                "莫问",
+                "北傲诀",
+                "凌海诀",
+                "隐龙诀",
+                "无方",
+                "孤锋诀",
+                "山海心诀",
+                "周天功",
+                "太玄经",
+                "幽罗引",
+            ],
+        };
+
         const subtitle = document.getElementById("subtitle");
         const grid = document.getElementById("grid");
         const statusNode = document.getElementById("status");
@@ -2942,6 +2971,11 @@
                 detailListNode.innerHTML = "<div class='muted'>缺少详情参数</div>";
                 return;
             }
+            if (detailsNode.dataset.count === "0") {
+                detailListNode.innerHTML = "<div class='muted'>暂无明细</div>";
+                detailListNode.dataset.loaded = "true";
+                return;
+            }
 
             if (equipmentViewState?.current && !isPeakTab(currentOuterTab)) {
                 const members = equipmentAPI.visibleMembers(equipmentViewState.current, rangeKey, currentOuterTab)
@@ -2992,30 +3026,51 @@
         function renderList(rangeKey, laneName, list, validCount, legendaryCountMap, overlayEnabled = showLegendaryOverlay) {
             const maxCount = list.reduce((maxValue, item) => Math.max(maxValue, item[1]), 1);
             return list.map(([kungfu, count]) => {
-                const percent = validCount > 0 ? (count / validCount) * 100 : 0;
+                const numericCount = Number(count || 0);
+                const percent = validCount > 0 ? (numericCount / validCount) * 100 : 0;
                 const legendaryCount = Number((legendaryCountMap || {})[kungfu] || 0);
-                const legendaryPercent = count > 0 ? (legendaryCount / count) * 100 : 0;
+                const legendaryPercent = numericCount > 0 ? (legendaryCount / numericCount) * 100 : 0;
                 const overlayPercent = overlayEnabled ? legendaryPercent : 0;
+                const emptyDetail = numericCount <= 0;
                 return `
-                    <details class="detail" data-range="${rangeKey}" data-lane="${laneName}" data-kungfu="${encodeURIComponent(kungfu)}">
+                    <details class="detail" data-range="${rangeKey}" data-lane="${laneName}" data-kungfu="${encodeURIComponent(kungfu)}" data-count="${numericCount}">
                         <summary>
                             <div class="bar-row">
                                 <div class="bar-kungfu"><span class="arrow">›</span>${escapeHtml(kungfu)}</div>
                                 <div class="bar">
-                                    <div class="bar-fill" style="width:${(count / maxCount) * 100}%">
+                                    <div class="bar-fill" style="width:${(numericCount / maxCount) * 100}%">
                                         <div class="bar-legendary" style="width:${overlayPercent}%"></div>
                                     </div>
                                 </div>
-                                <div class="bar-value">${count}</div>
+                                <div class="bar-value">${numericCount}</div>
                                 <div class="bar-percent">${percent.toFixed(1)}%</div>
                             </div>
                         </summary>
-                        <div class="detail-list" data-loaded="false">
-                            <div class='muted'>展开后加载明细</div>
+                        <div class="detail-list" data-loaded="${emptyDetail ? "true" : "false"}">
+                            <div class='muted'>${emptyDetail ? "暂无明细" : "展开后加载明细"}</div>
                         </div>
                     </details>
                 `;
             }).join("");
+        }
+
+        function completeLaneKungfuList(laneName, list) {
+            const normalized = Array.isArray(list)
+                ? list.map(([kungfu, count]) => [kungfu, Number(count || 0)])
+                : [];
+            const catalog = laneKungfuCatalog[laneName] || [];
+            if (!catalog.length) {
+                return normalized;
+            }
+            const seen = new Set(normalized.map(([kungfu]) => kungfu));
+            const completed = normalized.slice();
+            catalog.forEach((kungfu) => {
+                if (!seen.has(kungfu)) {
+                    completed.push([kungfu, 0]);
+                    seen.add(kungfu);
+                }
+            });
+            return completed;
         }
 
         function hasIncompleteEquipment(...lanes) {
@@ -3046,8 +3101,12 @@
             const healer = stats.healer || {};
             const dps = stats.dps || {};
             const minScore = healer.min_score ?? dps.min_score ?? "-";
-            const healerList = healer.list || [];
-            const dpsList = dps.list || [];
+            const healerList = outerTab === "purple" && hasIncompleteEquipment(healer)
+                ? []
+                : completeLaneKungfuList("healer", healer.list || []);
+            const dpsList = outerTab === "purple" && hasIncompleteEquipment(dps)
+                ? []
+                : completeLaneKungfuList("dps", dps.list || []);
             const healerLegendaryCountMap = healer.legendary_count_map || {};
             const dpsLegendaryCountMap = dps.legendary_count_map || {};
             const titleSuffix = outerTab === "purple" ? "（紫武）" : "";
@@ -4400,7 +4459,9 @@
                 const minScore = range.healer?.min_score ?? range.dps?.min_score ?? "-";
                 const lanes = [["healer", "奶妈"], ["dps", "DPS"]].map(([key, label]) => {
                     const lane = range[key] || {};
-                    const list = lane.list || [];
+                    const list = exportTab === "purple" && hasIncompleteEquipment(lane)
+                        ? []
+                        : completeLaneKungfuList(key, lane.list || []);
                     return `
                         <article class="export-lane" data-lane="${key}">
                             <h2>${escapeHtml(config.label)} ${label}心法（${escapeHtml(minScore)}）</h2>
