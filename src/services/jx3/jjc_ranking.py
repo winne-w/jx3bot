@@ -2152,6 +2152,38 @@ class JjcRankingService:
                         "tank" if member.get("kungfu") in tank_list else
                         "dps" if member.get("kungfu") in self.kungfu_dps_list else "unknown"
                     )
+                if (
+                    self.identity_evidence_service is not None
+                    and resolved is not None
+                    and "policy" in locals()
+                ):
+                    evidence_scope = dict(policy.scope)
+                    for member in frozen:
+                        if not member.get("found") or member.get("global_id") not in (None, ""):
+                            continue
+                        try:
+                            proof = await self.identity_evidence_service.resolve(
+                                member,
+                                None,
+                                evidence_scope,
+                                anchor,
+                                allow_remote=False,
+                            )
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            continue
+                        if (
+                            isinstance(proof, dict)
+                            and proof.get("status") == "verified"
+                            and proof.get("global_id") not in (None, "")
+                        ):
+                            evidence = copy.deepcopy(proof.get("ranking_identity_evidence") or {})
+                            evidence["read_only"] = True
+                            evidence["classification_only"] = True
+                            evidence.pop("canonical_identity_id", None)
+                            member["global_id"] = str(proof["global_id"])
+                            member["ranking_identity_evidence"] = evidence
                 equipment_view = await self.equipment_service.build_frozen_view(
                     timestamp=int(ranking_data.get("cache_time") or time.time()), members=frozen)
                 equipment_expected = equipment_view.pop("_publication_expected", None)
