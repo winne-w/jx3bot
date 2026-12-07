@@ -623,5 +623,28 @@ class TestSyncedRoleRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.enqueue_calls, [{"server": "梦江南", "name": "角色A"}])
 
 
+    async def test_kungfu_catalog_returns_canonical_lanes_and_icons(self) -> None:
+        module = _load_router_module()
+
+        response = await module.get_kungfu_catalog()
+
+        self.assertEqual(response["status_code"], 0)
+        data = response["data"]
+        self.assertIn("kungfus", data)
+        self.assertIn("ranking_lanes", data)
+        healers = data["ranking_lanes"]["healer"]
+        dps = data["ranking_lanes"]["dps"]
+        self.assertEqual(healers, ["离经易道", "云裳心经", "补天诀", "相知", "灵素"])
+        self.assertEqual(len(dps), 23)
+        self.assertIn("山居剑意", dps)
+        self.assertIn("幽罗引", dps)
+        self.assertNotIn("问水诀", dps)
+        self.assertNotIn("铁牢律", dps)
+        by_name = {item["name"]: item for item in data["kungfus"]}
+        self.assertEqual(by_name["易筋经"]["icon_id"], 10003)
+        self.assertEqual(by_name["问水诀"]["show_in_ranking_when_zero"], False)
+        self.assertEqual(by_name["山居剑意"]["show_in_ranking_when_zero"], True)
+
+
 if __name__ == "__main__":
     unittest.main()
