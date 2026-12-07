@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+
+import src.infra.http_client as http_client_mod
+from src.infra.http_client import HttpClient
+from src.plugins.jx3bot_handlers.jjc_ranking import register as register_jjc_ranking
+from src.services.jx3.jjc_kungfu_policy import KungfuPolicy, make_scope
+from src.services.jx3.jjc_ranking import JjcRankingService
+
+
+class TestSharedAsyncClientSelfHealing(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        await http_client_mod.close_shared_async_clients()
+
+    async def asyncTearDown(self):
+        await http_client_mod.close_shared_async_clients()
+
+    async def test_consecutive_timeouts_reset_shared_async_client(self):
+        created_clients = []
+
+        class FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                self.is_closed = False
+                self.calls = 0
+                created_clients.append(self)
+
+            async def request(self, *args, **kwargs):
+                self.calls += 1
+                if self is created_clients[0]:
+                    raise httpx.ReadTimeout("simulated stuck pool")
+                resp = MagicMock()
+                resp.status_code = 200
+                resp.json.return_value = {"code": 0, "ok": True}
+                return resp
+
+            async def aclose(self):
+                self.is_closed = True
+
+        with patch.object(http_client_mod, "_REAL_ASYNC_CLIENT", FakeAsyncClient), patch.object(
+            http_client_mod.httpx, "AsyncClient", FakeAsyncClient
+        ):
+            client = HttpClient(timeout=5.0, retries=0, verify=False)
+            for _ in range(http_client_mod._SHARED_ASYNC_CLIENT_RESET_THRESHOLD):
+                res = await client.arequest_json("POST", "https://m.pvp.xoyo.com/role/indicator")
+                self.assertEqual(res.get("error"), "request_failed")
+
+            await asyncio.sleep(0)
+            self.assertTrue(created_clients[0].is_closed)
+
+            ok = await client.arequest_json("POST", "https://m.pvp.xoyo.com/role/indicator")
+            self.assertEqual(ok, {"code": 0, "ok": True})
+            self.assertEqual(len(created_clients), 2)
+            self.assertEqual(http_client_mod._SHARED_ASYNC_CLIENT_FAILURES.get(False), 0)
+
+    async def test_cancelled_errors_also_trigger_pool_reset(self):
+        created_clients = []
+
+        class CancellingAsyncClient:
+            def __init__(self, *args, **kwargs):
+                self.is_closed = False
+                created_clients.append(self)
+
+            async def request(self, *args, **kwargs):
+                raise asyncio.CancelledError()
+
+            async def aclose(self):
+                self.is_closed = True
+
+        with patch.object(http_client_mod, "_REAL_ASYNC_CLIENT", CancellingAsyncClient), patch.object(
+            http_client_mod.httpx, "AsyncClient", CancellingAsyncClient
+        ):
+            client = HttpClient(timeout=5.0, retries=0, verify=False)
+            for _ in range(http_client_mod._SHARED_ASYNC_CLIENT_RESET_THRESHOLD):
+                with self.assertRaises(asyncio.CancelledError):
+                    await client.arequest_json("POST", "https://m.pvp.xoyo.com/role/indicator")
+
+            await asyncio.sleep(0)
+            self.assertEqual(len(created_clients), 1)
+            self.assertTrue(created_clients[0].is_closed)
+
+
+class TestRankingTimeoutBreaker(unittest.IsolatedAsyncioTestCase):
+    async def test_breaker_opens_after_consecutive_timeouts_and_skips_live_queries(self):
+        policy = KungfuPolicy(make_scope("苍生铸世", 1762099200))
+        identity = {
+            "_id": "id1",
+            "server": "唯我独尊",
+            "name": "测试角色",
+            "zone": "电信区",
+            "game_role_id": "10001",
+            "role_id": "10001",
+        }
+        member = {
+            "rank": 1,
+            "server": "唯我独尊",
+            "name": "测试角色",
+            "zone": "电信区",
+            "game_role_id": "10001",
+            "role_id": "10001",
+            "found": False,
+        }
+
+        identity_repo = MagicMock()
+        identity_repo.get_by_id = AsyncMock(return_value=dict(identity))
+
+        kungfu_query_service = MagicMock()
+        kungfu_query_service.cooldown_until = 0
+        kungfu_query_service.query_now_outcome = AsyncMock(
+            return_value={"status": "upstream_failure", "reason": "request_timeout"}
+        )
+
+        identity_evidence_service = MagicMock()
+        identity_evidence_service.resolve = AsyncMock(
+            return_value={
+                "status": "verified",
+                "global_id": "999001",
+                "canonical_identity_id": "id1",
+                "ranking_identity_evidence": {"source": "local_history"},
+            }
+        )
+
+        local_kungfu_service = MagicMock()
+        local_kungfu_service.resolve = AsyncMock(
+            return_value={"found": True, "kungfu": "离经易道", "kungfu_freshness": "local_history"}
+        )
+
+        service = JjcRankingService(
+            arena_time_tag_url="",
+            arena_ranking_url="",
+            match_detail_url="",
+            jjc_ranking_cache_duration=60,
+            kungfu_cache_duration=60,
+            current_season="苍生铸世",
+            current_season_start="2026-11-02",
+            kungfu_healer_list=["离经易道"],
+            kungfu_dps_list=["紫霞功"],
+            kungfu_pinyin_to_chinese={},
+            tuilan_request=lambda *a, **k: {},
+            identity_repo=identity_repo,
+            kungfu_query_service=kungfu_query_service,
+            identity_evidence_service=identity_evidence_service,
+            local_kungfu_service=local_kungfu_service,
+            kungfu_policy=policy,
+        )
+
+        import config as cfg
+
+        round_context = {}
+        with patch.object(cfg, "JJC_RANKING_UPSTREAM_TIMEOUT_BREAKER", 5, create=True):
+            for rank in range(1, 8):
+                item = dict(member, rank=rank)
+                res = await service._query_ranking_member_with_local_fallback(
+                    item,
+                    identity,
+                    policy,
+                    anchor=1796583610.0,
+                    identity_enabled=True,
+                    fallback_enabled=True,
+                    round_context=round_context,
+                    allow_cache_reuse=True,
+                )
+                self.assertTrue(res["found"])
+                self.assertEqual(res["kungfu"], "离经易道")
+
+        self.assertTrue(round_context.get("upstream_timeout_breaker_open"))
+        # Configured breaker threshold is 5: ranks 6 and 7 must skip query_now_outcome.
+        self.assertEqual(kungfu_query_service.query_now_outcome.await_count, 5)
+
+
+class TestRankingSingleFlightGuard(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_same_tag_rejected_and_released_after_completion(self):
+        handlers = []
+
+        class FakeMatcher:
+            def handle(self):
+                def decorator(fn):
+                    handlers.append(fn)
+                    return fn
+
+                return decorator
+
+        gate = asyncio.Event()
+        started = asyncio.Event()
+        sent_messages = []
+
+        async def slow_query_jjc_ranking(**kwargs):
+            started.set()
+            await gate.wait()
+            return {"code": 0, "defaultWeek": 49, "cache_time": 1796583610, "data": []}
+
+        async def fake_get_kungfu(**kwargs):
+            return {"kungfu_statistics": {"top_50": {"total_valid_count": 1}}}
+
+        async def fake_send_image(bot, event, stats, week_info, show_legendary):
+            sent_messages.append("image_sent")
+
+        register_jjc_ranking(
+            FakeMatcher(),
+            query_jjc_ranking=slow_query_jjc_ranking,
+            calculate_season_week_info=lambda w, t: "第5周",
+            get_ranking_kungfu_data=fake_get_kungfu,
+            save_ranking_stats=lambda *a, **k: None,
+            generate_split_ranking_images=fake_send_image,
+            generate_combined_ranking_image=fake_send_image,
+        )
+
+        handler = handlers[0]
+        bot = MagicMock()
+        bot.send = AsyncMock(side_effect=lambda event, msg: sent_messages.append(msg))
+        event = SimpleNamespace(get_plaintext=lambda: "竞技排名")
+
+        task1 = asyncio.create_task(handler(bot, event))
+        await started.wait()
+
+        # Second concurrent invocation should be rejected immediately.
+        await handler(bot, event)
+        self.assertTrue(any("正在进行中" in str(m) for m in sent_messages))
+
+        gate.set()
+        await task1
+        self.assertIn("image_sent", sent_messages)
+
+        # After completion, a subsequent invocation should proceed normally.
+        sent_messages.clear()
+        await handler(bot, event)
+        self.assertIn("image_sent", sent_messages)
+        self.assertFalse(any("正在进行中" in str(m) for m in sent_messages))
+
+
+if __name__ == "__main__":
+    unittest.main()

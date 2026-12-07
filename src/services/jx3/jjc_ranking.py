@@ -477,13 +477,47 @@ class JjcRankingService:
                     if cached is not None:
                         logger.info("Ranking kungfu cache reused: rank={} stage=before_lock", member.get("rank"))
                         return cached
-                # Pass the original identity, preserving changes during lock waiting.
-                outcome = await self.kungfu_query_service.query_now_outcome(
-                    identity, ranking_policy=policy, allow_cache_reuse=allow_cache_reuse)
+                if round_context.get("upstream_timeout_breaker_open"):
+                    outcome = {
+                        "status": "cooldown",
+                        "reason": round_context.get("upstream_timeout_breaker_reason", "request_timeout"),
+                    }
+                else:
+                    # Pass the original identity, preserving changes during lock waiting.
+                    outcome = await self.kungfu_query_service.query_now_outcome(
+                        identity, ranking_policy=policy, allow_cache_reuse=allow_cache_reuse)
+            elif round_context.get("upstream_timeout_breaker_open"):
+                outcome = {
+                    "status": "cooldown",
+                    "reason": round_context.get("upstream_timeout_breaker_reason", "request_timeout"),
+                }
             else:
                 outcome = await self._query_ranking_live_without_publication(member, policy)
             if not isinstance(outcome, dict):
                 outcome = {"status": "integrity_failure", "reason": "invalid_query_outcome"}
+            breaker_threshold = getattr(cfg, "JJC_RANKING_UPSTREAM_TIMEOUT_BREAKER", 0)
+            if (
+                isinstance(breaker_threshold, int)
+                and breaker_threshold > 0
+                and not round_context.get("upstream_timeout_breaker_open")
+            ):
+                if (
+                    outcome.get("status") == "upstream_failure"
+                    and outcome.get("reason") in ("request_timeout", "attempt_timeout", "request_failed")
+                ):
+                    consecutive = round_context.get("consecutive_upstream_timeouts", 0) + 1
+                    round_context["consecutive_upstream_timeouts"] = consecutive
+                    if consecutive >= breaker_threshold:
+                        round_context["upstream_timeout_breaker_open"] = True
+                        round_context["upstream_timeout_breaker_reason"] = outcome.get("reason") or "request_timeout"
+                        logger.warning(
+                            "Ranking upstream timeout breaker opened: consecutive={} rank={} reason={}",
+                            consecutive,
+                            member.get("rank"),
+                            outcome.get("reason"),
+                        )
+                elif outcome.get("status") != "cooldown":
+                    round_context["consecutive_upstream_timeouts"] = 0
             round_context["personal_history_gate"] = {
                 key: outcome[key] for key in ("status", "reason", "auth", "rate_limited") if key in outcome}
             if outcome.get("auth") or outcome.get("rate_limited"):
