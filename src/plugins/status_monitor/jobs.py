@@ -647,9 +647,7 @@ async def check_news():
             current_news = [
                 item
                 for item in current_news
-                if "武学" not in item.get("title", "")
-                and "版本" not in item.get("title", "")
-                and "维护" not in item.get("title", "")
+                if "武学" not in (item.get("title") or "")
             ]
             current_news_ids = {str(news["id"]) for news in current_news}
 
