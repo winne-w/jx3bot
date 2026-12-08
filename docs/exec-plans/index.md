@@ -8,8 +8,6 @@
 
 ## Active OpenSpec
 
-- `../../openspec/changes/jjc-ranking-personal-history-self-only/tasks.md`: 已批准原榜SK01本人history分类及仅本人武器，隐藏队友；实现、测试、独立review、上线与后续PR跟踪。
-
 - `../../openspec/changes/jjc-ranking-payload-performance/tasks.md`: 已授权的排名bootstrap/条件轮询/有界缓存优化，测试review及补丁发布跟踪。
 
 - `../../openspec/changes/remove-kungfu-jx3api-fallback/tasks.md`: 移除推栏失败后的JX3API心法兜底；实现及验证记录见change。
@@ -23,6 +21,8 @@
 - `../../openspec/changes/archive/2026-12-01-jjc-ranking-evidence-recovery/tasks.md`: 独立本地/个人证据恢复、私有v2最新对局见证与受控快照修复；f85d34a已发布，24人补齐为1000/1000并保留976整行，双版本各853/生产525+14环境跳过，独立对抗及公开API验收完成，PR #34保持Open。
 
 - `../../openspec/changes/archive/2026-12-01-jjc-ranking-semantic-identity-guard/tasks.md`: 画像观察时间身份误判及排名专用缓存复用，dac51a2于12月1日11:34+08上线；双Python各666通过、生产427通过/11环境跳过，独立对抗review闭环，HTTP/QQ/4worker与旧榜守卫通过；业务PR #32已由外部合并，归档文档另提后续PR；不重算711旧榜。
+
+- `../../openspec/changes/archive/2026-12-01-jjc-ranking-personal-history-self-only/tasks.md`: 原榜本人历史独立分类与本人武器、隐藏队友；58e27a2已上线，双版本762、生产303通过/11环境跳过及独立review闭环；原8人3橙5紫、旧25/旧榜/配置守卫保持，PR #30已由外部合并，归档文档另提后续PR，执行者不合并。
 
 - `../../openspec/changes/archive/2026-11-30-jjc-partial-match-target-kungfu/tasks.md`: 部分对局按目标本人有效记录统计心法，1e6bc57已发布；双版本550、生产239含3Node skip、独立review和实际威龙10胜10票验证通过。保留原始/旧榜，v2 reader回退兼容；PR28已被外部合并，本轮另提后续PR，执行者不合并。
 
