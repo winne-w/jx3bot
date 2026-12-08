@@ -16,6 +16,7 @@ from src.utils.jjc_query_observability import foreground_safe_logger, observed_q
 logger = foreground_safe_logger(logger, component="ranking")
 import config as cfg
 
+from src.domain.jjc_personal_history import is_personal_history_member
 from src.domain.kungfu_catalog import tank_names
 from src.domain.role_identity import same_identity_value, same_ranking_identity
 from src.services.jx3.indicator_utils import parse_3v3_indicator
@@ -2159,7 +2160,11 @@ class JjcRankingService:
                 ):
                     evidence_scope = dict(policy.scope)
                     for member in frozen:
-                        if not member.get("found") or member.get("global_id") not in (None, ""):
+                        if (
+                            not member.get("found")
+                            or member.get("global_id") not in (None, "")
+                            or is_personal_history_member(member)
+                        ):
                             continue
                         try:
                             proof = await self.identity_evidence_service.resolve(
