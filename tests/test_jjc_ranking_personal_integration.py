@@ -304,7 +304,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         client.query.assert_not_awaited()
         self.assertEqual(NOW + 400, self.service.kungfu_query_service.cooldown_until)
 
-    async def personal_statistics(self, equipment_enabled=1):
+    async def personal_statistics(self, equipment_enabled=1, *, identity_evidence_service=None):
         from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
         from src.services.jx3.jjc_ranking_equipment_view import JjcRankingEquipmentViewService
         from src.services.jx3.jjc_ranking_equipment import public_equipment_view
@@ -324,6 +324,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             inspect_repo=inspect, snapshot_repo=snapshots, scope=scope, clock=lambda: now)
         self.addAsyncCleanup(equipment.close)
         service = replace(self.service, personal_history_service=personal, equipment_service=equipment,
+            identity_evidence_service=identity_evidence_service,
             kungfu_policy=KungfuPolicy(scope), kungfu_healer_list=["灵素"], kungfu_dps_list=[])
         unresolved = dict(member(), found=False, kungfu=None, kungfu_freshness="unknown", kungfu_unknown_reason="identity_unresolved")
         resolved = {"members": [unresolved], "identities": [None], "refresh_degraded": False,
@@ -405,3 +406,76 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("purple", frozen["members"][0]["local_win_packet"]["equipment_state"])
         self.assertEqual([], frozen["members"][0]["local_win_packet"]["teammates"])
         queue.enqueue_ranking_member.assert_not_awaited()
+
+    async def test_full_statistics_skips_identity_evidence_enrichment_for_personal_history_members(self):
+        from src.utils.jjc_equipment_schema import validate_equipment_view
+        identity_evidence = SimpleNamespace(resolve=AsyncMock(return_value={
+            "status": "verified",
+            "global_id": "999888777",
+            "ranking_identity_evidence": {
+                "source": "match_detail_projection",
+                "match_id": 12345,
+                "canonical_identity_id": "should-not-attach",
+            },
+        }))
+        actual, _, _, queue, _, identities, inspect, snapshots = await self.personal_statistics(
+            equipment_enabled=1,
+            identity_evidence_service=identity_evidence,
+        )
+        frozen = actual["equipment_view"]
+        validate_equipment_view(frozen)
+        row = frozen["members"][0]
+        self.assertEqual("personal_history", row["kungfu_freshness"])
+        self.assertIsNone(row.get("global_id"))
+        self.assertNotIn("ranking_identity_evidence", row)
+        identity_evidence.resolve.assert_not_awaited()
+        queue.enqueue_ranking_member.assert_not_awaited()
+        self.assertEqual([], identities.calls)
+        self.assertEqual([], inspect.calls)
+        self.assertEqual([], snapshots.calls)
+
+    async def test_full_statistics_still_enriches_non_personal_found_members_without_global_id(self):
+        from src.services.jx3.jjc_ranking_equipment_view import JjcRankingEquipmentViewService
+        from tests.test_jjc_ranking_personal_history import (
+            member, raw_row, SCOPE as scope, ANCHOR, NOW as now)
+        from tests.test_jjc_ranking_equipment_view import FakeIdentities, FakeInspect, FakeSnapshots, FakeStats
+        identity_evidence = SimpleNamespace(resolve=AsyncMock(return_value={
+            "status": "verified",
+            "global_id": "999888777",
+            "ranking_identity_evidence": {
+                "source": "match_detail_projection",
+                "match_id": 12345,
+                "canonical_identity_id": "strip-me",
+            },
+        }))
+        identities, inspect, snapshots, stats = FakeIdentities([]), FakeInspect(), FakeSnapshots(), FakeStats()
+        equipment = JjcRankingEquipmentViewService(stats_repo=stats, identity_repo=identities,
+            inspect_repo=inspect, snapshot_repo=snapshots, scope=scope, clock=lambda: now)
+        self.addAsyncCleanup(equipment.close)
+        service = replace(self.service, equipment_service=equipment,
+            identity_evidence_service=identity_evidence,
+            kungfu_policy=KungfuPolicy(scope), kungfu_healer_list=["灵素"], kungfu_dps_list=[])
+        cached = dict(member(), found=True, kungfu="灵素", kungfu_id=10627,
+                      kungfu_freshness="fresh", kungfu_source="role_indicator", global_id=None)
+        resolved = {"members": [cached], "identities": [None], "refresh_degraded": False,
+                    "kungfu_cache_scope": scope}
+        flags = {"JJC_RANKING_KUNGFU_CACHE_ENABLED": 1, "JJC_KUNGFU_REFRESH_ENABLED": 0,
+                 "JJC_RANKING_VERIFIED_IDENTITY_ENABLED": 1,
+                 "JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED": 1,
+                 "JJC_RANKING_LOCAL_WIN_EQUIPMENT_ENABLED": 1}
+        queue = SimpleNamespace(enqueue_ranking_member=AsyncMock())
+        with ExitStack() as stack:
+            for key, value in flags.items():
+                stack.enter_context(patch("src.services.jx3.jjc_ranking.cfg." + key, value))
+            stack.enter_context(patch("src.services.jx3.jjc_ranking.time.time", return_value=now))
+            stack.enter_context(patch("src.services.jx3.jjc_ranking.logger", MagicMock()))
+            stack.enter_context(patch("src.services.jx3.jjc_ranking.JjcSyncRepo", return_value=queue))
+            stack.enter_context(patch.object(JjcRankingService, "resolve_ranking_kungfus", new=AsyncMock(return_value=resolved)))
+            actual = await service.get_ranking_kungfu_data({"cache_time": ANCHOR, "defaultWeek": 48, "data": [raw_row()]})
+        self.assertNotIn("error", actual)
+        identity_evidence.resolve.assert_awaited_once()
+        row = actual["equipment_view"]["members"][0]
+        self.assertEqual("999888777", row["global_id"])
+        self.assertTrue(row["ranking_identity_evidence"]["read_only"])
+        self.assertTrue(row["ranking_identity_evidence"]["classification_only"])
+        self.assertNotIn("canonical_identity_id", row["ranking_identity_evidence"])
