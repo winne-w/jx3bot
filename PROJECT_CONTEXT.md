@@ -1,5 +1,15 @@
 # PROJECT_CONTEXT.md
 
+## 排名独立证据恢复（2026-12-01，已发布并完成24人补齐）
+
+需求与验收见 `openspec/changes/archive/2026-12-01-jjc-ranking-evidence-recovery/`。完整定位一致但SK01不同产生专用失败，仍拒绝实时发布，仅可用独立本地证明恢复本轮心法；真实身份/scope/租约/发布完整性失败继续停止。当前大区完整见证和全部候选唯一G可与同G历史大区记录并存，新例外classification_only不得获得canonical/显示绑定或队列写权。原榜缺账号的个人心法仅在双SK一致、双读和最新在窗对局区服分数匹配时可用，武器service/repo零读取拒绝、reader强制未知且无队友，旧账号齐全路径兼容。
+
+管理修复 `src/services/jx3/jjc_ranking_snapshot_repair.py` 只接受显式原未知集合和已验证替换行；保留其余冻结行完整BSON、原anchor/header/policy/checked_at，纯聚合重建统计/revision，以真实完成时间和单summary原文CAS发布，支持幂等、未知结果读回及受控回滚。普通读/后台不自动修旧榜，不重选全榜装备，不重算独立峰值；实际操作须先冻结原始榜单并验证BSON备份。新无账号证明发布后，回滚须先CAS恢复数据或保留兼容reader。
+
+个人原榜局部ID明确缺失时保留`game_role_id=None`，不借画像role_id；同样要求双SK、最新在窗对局tuple和双读稳定，普通数字身份证明仍须正ID。旧正ID来源及仅缺key时的合法role_id兼容不变，非法非空/0/bool不可降成缺失。严格新个人proof使用私有schema_version=2和latest_record核验原榜区服分数，head可负；latest_win独立用于投票及武器，负head不进入任何胜局样本。旧v1结构、验证及hash保持，先部署兼容reader后发布v2数据。安装后的真实原行验收发现并覆盖这些边界，见change V3/V4及增量review。
+
+运行源码f85d34a于14:33:57+08发布，双Python各853通过/0skip，5项独立复现基线另列；生产组合525通过/14环境跳过，方案/代码/部署独立对抗闭环。固定1796096420快照经零写prepare、验证备份与单summary CAS由976补至1000/1000，976整行BSON保留。首次写超时后精确读回候选，后续同候选确认0写；四范围flat/14组detail/full-lean/bootstrap/隐私及HTTP/QQ/4worker、15源码配置/402快照元数据/3源比赛守卫通过。未确认装备保持未知、无队友，不重跑全榜。PR #34保持Open，正式规格已同步归档；不确定写入不能按未写处理，须保留reader先读回。
+
 本文件是仓库级项目上下文单一事实源。`AGENTS.md` 与 `CLAUDE.md` 不再重复维护项目说明；涉及仓库事实、架构、约束、验证、文档联动时，统一以本文件为准。
 
 ## 你在维护什么
@@ -195,6 +205,8 @@ JJC 大橙武以 `weapon_quality == 5`（接受字符串或整数）且武器名
 新client只拉indicator/history，复用共享签名构造与异步HttpClient，service共享纯心法判定，singletons仅装配且按需校验配置。默认6小时刷新、24小时最大可用、48小时上榜追踪，可覆盖的三个环境变量分别为 `JJC_KUNGFU_REFRESH_SECONDS`、`JJC_KUNGFU_MAX_STALE_SECONDS`、`JJC_KUNGFU_TRACK_SECONDS`。仅一个部署实例启用消费者，Mongo原子领取不保证多实例全局请求限速。配置/回滚与测试见README、runbook及change；2026-11-06已按用户授权发布并开启生产两开关，初始预热持续进行；生产时效和覆盖率以实际快照为准，发布证据见change内deployment.md。
 
 ### JJC 排名身份验证与本地心法兜底
+
+迭代`jjc-ranking-semantic-identity-guard`修复新默认统计把画像观察时间更新误判为身份变化：初始小身份绑定、两个来源与既有严格保护真假保持，普通观察时间值不参加身份相等；不要求普通查询具备strict标记。允许缓存的缺失者在锁前/锁内有界重读同身份、核对冻结scope后复用合法缓存，取得方式仍为cache，不新增队列代次或拼接其他代展示包；关闭缓存和通用query_now保持强制查询语义。既有发布/恢复CAS、同步授权、personal无队友与旧快照不变。业务3f18578/测试dac51a2于2026-12-01 11:34+08按三源补丁上线；双Python各666通过（644+22独立进程，单列1条已复现存量架构断言）、生产427通过/11环境跳过，三路独立对抗review闭环。安装后10个真实只读cache探针零外呼，HTTP/QQ/4worker、11源码/配置守卫、旧711榜及原始对局核对通过。归档`openspec/changes/archive/2026-12-01-jjc-ranking-semantic-identity-guard/`，业务PR #32已由外部合并；归档文档另提后续PR，本会话不执行合并。下一次新默认统计生效，旧711不重算；不承诺272人全部恢复或固定耗时。
 
 当前迭代 `jjc-ranking-personal-history-self-only` 处理剩余8人的个人展示。原榜同一行的 `personInfo.gameGlobalRoleId` / `globalId` 是 SK01 本人历史来源；不送入数字身份解析器。既有合法心法结果优先，只有两个身份/本地兜底开关均开启且原路径合法未知时，才进行独立本人 history 双读。`personal_history` 为独立第五态，缓存覆盖率仍只计 fresh/stale，分类覆盖率包含本人历史。新成员私有 `ranking_personal_history_evidence` 绑定原榜、scope/anchor、两次观察与本人 packet；不授权数字G、当前display绑定、权威缓存或队列写入。packet 为 `personal_history_v1`，只展示本人心法与最新胜场武器，队友固定为空，不因队友隐藏使全榜装备无效；个人武器缺失不回退旧局。normal成员保持原绑定及队友行为，V1/V2公开输出共用嵌套白名单，GET不外呼、不重写旧榜。运行预算、字段及撤销规则见 database-design/runbook；业务58e27a2于2026-11-30 23:26+08上线，双版本各762项、生产组合303通过/11环境跳过，独立核心/消费者/安全review闭环。安装后原8人10胜10票、3橙5紫且队友空，旧25分类、原始源/旧榜/配置守卫不变；HTTP/QQ/4worker正常。技术验收于12月1日归档到`openspec/changes/archive/2026-12-01-jjc-ranking-personal-history-self-only/`，PR #30已由外部合并；归档文档另提后续PR，执行者不自动合并。新默认统计采用新口径，不重算旧结算榜。
 

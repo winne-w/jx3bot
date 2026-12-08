@@ -42,7 +42,7 @@ class ReminderRepo:
             logger.warning("加载待执行提醒失败: {}", exc)
         return result
 
-    async def load_by_group(self, group_id: int) -> list[dict[str, Any]]:
+    async def load_by_group(self, group_id: int | str) -> list[dict[str, Any]]:
         db = self.db if self.db is not None else _get_db()
         try:
             return await db.reminders.find({"group_id": str(group_id)}).to_list(None)
@@ -62,7 +62,7 @@ class ReminderRepo:
             logger.warning("更新提醒状态失败: reminder_id={} error={}", reminder_id, exc)
             return False
 
-    async def cancel(self, reminder_id: str, group_id: int, user_id: int) -> Optional[dict[str, Any]]:
+    async def cancel(self, reminder_id: str, group_id: int | str, user_id: int | str) -> Optional[dict[str, Any]]:
         db = self.db if self.db is not None else _get_db()
         try:
             return await db.reminders.find_one_and_update(

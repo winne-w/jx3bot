@@ -3,9 +3,12 @@ import copy
 import asyncio
 from contextlib import ExitStack
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+from bson import ObjectId
 
 from src.services.jx3.jjc_kungfu_policy import KungfuPolicy, make_scope
 from src.services.jx3.jjc_ranking import JjcRankingService
@@ -25,16 +28,16 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         "gameRoleId": "123", "gameGlobalRoleId": "SK01-ranking-source",
                         "person": {"id": "account-source"}}}
         self.personal = SimpleNamespace(resolve=AsyncMock(return_value={"status": "unknown", "reason": "no_wins"}))
+        self.policy = KungfuPolicy(SCOPE)
         self.service = JjcRankingService(
             arena_time_tag_url="", arena_ranking_url="", match_detail_url="",
             jjc_ranking_cache_duration=3600, kungfu_cache_duration=3600,
             current_season="test-season", current_season_start="1970-01-01",
             kungfu_healer_list=[], kungfu_dps_list=["冰心诀"],
             kungfu_pinyin_to_chinese={"bingxin": "冰心诀"}, tuilan_request=MagicMock(),
-            personal_history_service=self.personal,
+            personal_history_service=self.personal, kungfu_policy=lambda: self.policy,
             kungfu_query_service=SimpleNamespace(cooldown_until=0),
             identity_repo=SimpleNamespace(get_by_id=AsyncMock()))
-        self.policy = KungfuPolicy(SCOPE)
         self.gate = {"status": "no_kungfu", "reason": "unknown_kungfu"}
         self.old_result = dict(self.member, kungfu_unknown_reason="identity_unresolved")
         self.context = {}
@@ -81,8 +84,56 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.lookup()
         self.personal.resolve.assert_awaited_once()
 
-    async def test_known_numeric_identity_conflict_cannot_be_replaced(self):
+    async def test_original_numeric_identity_cannot_be_replaced(self):
         self.member["global_id"] = "456"
+        self.raw["personInfo"]["globalId"] = "456"
+        await self.lookup()
+        self.personal.resolve.assert_not_awaited()
+
+    async def test_profile_numeric_id_does_not_revoke_independent_original_source(self):
+        self.member.update(global_id="456", display_identity_id="profile-only")
+        self.old_result.update(global_id="456", display_identity_id="profile-only")
+        await self.lookup()
+        self.personal.resolve.assert_awaited_once()
+        original = self.personal.resolve.call_args.args[0]
+        self.assertNotIn("global_id", original)
+        self.assertNotIn("display_identity_id", original)
+        self.assertEqual(original["name"], self.member["name"])
+
+    async def test_real_personal_history_handles_missing_raw_id_and_borrowed_profile_id(self):
+        from tests.test_jjc_ranking_personal_accountless import accountless_row
+        from tests.test_jjc_ranking_personal_history import (
+            member, history_rows, SCOPE as PERSONAL_SCOPE, ANCHOR, NOW as PERSONAL_NOW)
+        from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
+        self.member, self.raw = member(), accountless_row()
+        self.member.update(game_role_id="", role_id="999", global_id="456")
+        self.raw["personInfo"]["gameRoleId"] = ""
+        self.anchor, self.policy = ANCHOR, KungfuPolicy(PERSONAL_SCOPE)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
+        request = AsyncMock(return_value={"code": 0, "data": history_rows()})
+        weapon = SimpleNamespace(read_self_weapon=AsyncMock(side_effect=AssertionError("no weapon read")))
+        personal = RankingPersonalHistoryService(weapon, request, clock=lambda: PERSONAL_NOW)
+        self.service = replace(self.service, personal_history_service=personal)
+        result = await self.lookup()
+        self.assertTrue(result["found"])
+        self.assertEqual(result["kungfu"], "灵素")
+        self.assertIsNone(result["game_role_id"])
+        self.assertNotIn("global_id", result)
+        self.assertEqual(request.await_count, 2)
+        weapon.read_self_weapon.assert_not_awaited()
+
+    async def test_final_local_conflicts_and_incomplete_scans_stop_independent_queries(self):
+        for reason in ("identity_ambiguous", "identity_conflict", "evidence_conflict",
+                       "candidate_scan_incomplete", "identity_evidence_timeout",
+                       "identity_evidence_read_failed", "local_history_read_failed", None):
+            with self.subTest(reason=reason):
+                self.old_result["kungfu_unknown_reason"] = reason
+                await self.lookup()
+                self.personal.resolve.assert_not_awaited()
+
+    async def test_profile_id_is_not_removed_after_non_whitelisted_local_failure(self):
+        self.member["global_id"] = "456"
+        self.old_result.update(global_id="456", kungfu_unknown_reason="invalid_indicator")
         await self.lookup()
         self.personal.resolve.assert_not_awaited()
 
@@ -120,7 +171,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             make_personal_member, member, raw_row, SCOPE as PERSONAL_SCOPE, ANCHOR)
         self.member, self.raw = member(), raw_row()
         self.anchor, self.policy = ANCHOR, KungfuPolicy(PERSONAL_SCOPE)
-        self.old_result = dict(self.member, found=False, kungfu=None)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
         self.personal.resolve.return_value = dict(make_personal_member(), status="ok")
         result = await self.lookup()
         self.assertTrue(result["found"])
@@ -136,9 +187,76 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             make_personal_member, member, raw_row, SCOPE as PERSONAL_SCOPE, ANCHOR)
         self.member, self.raw = member(), raw_row()
         self.anchor, self.policy = ANCHOR + 1, KungfuPolicy(PERSONAL_SCOPE)
-        self.old_result = dict(self.member, found=False, kungfu=None)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
         self.personal.resolve.return_value = dict(make_personal_member(), status="ok")
         self.assertFalse((await self.lookup())["found"])
+
+    def bound_personal_fixture(self):
+        from tests.test_jjc_ranking_personal_history import (
+            make_personal_member, member, raw_row, SCOPE as PERSONAL_SCOPE, ANCHOR)
+        self.member, self.raw = member(), raw_row()
+        self.anchor, self.policy = ANCHOR, KungfuPolicy(PERSONAL_SCOPE)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
+        expected = dict(make_personal_member(), status="ok")
+        observed = datetime(2030, 1, 1, tzinfo=timezone.utc)
+        current = {"_id": ObjectId(), "identity_key": "game:fixture-zone:101",
+                   "server": self.member["server"], "name": self.member["name"],
+                   "zone": self.member["zone"], "game_role_id": self.member["game_role_id"],
+                   "role_id": self.member["game_role_id"], "global_id": None,
+                   "role_info_source": "indicator", "global_role_id_refresh_source": "indicator_replay_verified",
+                   "global_role_id_refreshed_at": observed}
+        self.service.identity_repo.get_by_id.side_effect = lambda _: copy.deepcopy(current)
+        return expected, current, observed
+
+    async def test_observation_updates_during_personal_resolve_keep_original_self_packet(self):
+        expected, current, observed = self.bound_personal_fixture()
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def blocked(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return copy.deepcopy(expected)
+        self.personal.resolve.side_effect = blocked
+        pending = asyncio.create_task(self.lookup(identity=copy.deepcopy(current)))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            current.update(updated_at=observed + timedelta(seconds=1), profile_observed_at=NOW,
+                role_info_updated_at=NOW, role_info_observed_match_time=int(NOW),
+                global_role_id_refreshed_at=observed + timedelta(seconds=1))
+        finally:
+            release.set()
+        result = await asyncio.wait_for(pending, 2)
+        self.assertEqual(result, expected)
+        self.assertTrue(result["found"])
+        self.assertEqual(result["kungfu_freshness"], "personal_history")
+        self.assertEqual(result["local_win_packet"], expected["local_win_packet"])
+        self.assertEqual(result["local_win_packet"]["teammates"], [])
+        self.assertFalse(result["local_win_packet"]["team_ready"])
+        self.assertNotIn("global_id", result)
+        self.assertNotIn("display_identity_id", result)
+        self.personal.resolve.assert_awaited_once()
+        self.assertEqual(self.personal.resolve.call_args.args[3], self.anchor)
+
+    async def test_identity_read_error_after_personal_resolve_is_not_identity_changed(self):
+        expected, current, _ = self.bound_personal_fixture()
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def blocked(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return copy.deepcopy(expected)
+        self.personal.resolve.side_effect = blocked
+        pending = asyncio.create_task(self.lookup(identity=copy.deepcopy(current)))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            self.service.identity_repo.get_by_id.side_effect = OSError("fixture identity read unavailable")
+        finally:
+            release.set()
+        result = await asyncio.wait_for(pending, 2)
+        self.assertFalse(result["found"])
+        self.assertEqual(result["kungfu_unknown_reason"], "identity_read_failed")
+        self.assertNotEqual(result["kungfu_unknown_reason"], "identity_changed")
+        self.assertNotIn("local_win_packet", result)
+        self.personal.resolve.assert_awaited_once()
+        self.service.tuilan_request.assert_not_called()
 
     async def test_round_stop_reaches_existing_query_cooldown_before_next_role(self):
         self.context["personal_history_stopped"] = True
@@ -169,7 +287,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             clock=lambda: NOW, deadline_seconds=.5)
         self.service = replace(self.service, personal_history_service=personal)
         self.member, self.raw, self.anchor, self.policy = member(), raw_row(), ANCHOR, KungfuPolicy(scope)
-        self.old_result = dict(self.member, found=False, kungfu=None)
+        self.old_result = dict(self.member, found=False, kungfu=None, kungfu_unknown_reason="identity_unresolved")
         first = await self.lookup()
         self.assertEqual(1, personal.request.await_count, first)
         self.assertFalse(self.context.get("personal_history_stopped", False))
@@ -186,7 +304,7 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         client.query.assert_not_awaited()
         self.assertEqual(NOW + 400, self.service.kungfu_query_service.cooldown_until)
 
-    async def personal_statistics(self, equipment_enabled=1):
+    async def personal_statistics(self, equipment_enabled=1, *, identity_evidence_service=None):
         from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
         from src.services.jx3.jjc_ranking_equipment_view import JjcRankingEquipmentViewService
         from src.services.jx3.jjc_ranking_equipment import public_equipment_view
@@ -206,8 +324,9 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             inspect_repo=inspect, snapshot_repo=snapshots, scope=scope, clock=lambda: now)
         self.addAsyncCleanup(equipment.close)
         service = replace(self.service, personal_history_service=personal, equipment_service=equipment,
+            identity_evidence_service=identity_evidence_service,
             kungfu_policy=KungfuPolicy(scope), kungfu_healer_list=["灵素"], kungfu_dps_list=[])
-        unresolved = dict(member(), found=False, kungfu=None, kungfu_freshness="unknown")
+        unresolved = dict(member(), found=False, kungfu=None, kungfu_freshness="unknown", kungfu_unknown_reason="identity_unresolved")
         resolved = {"members": [unresolved], "identities": [None], "refresh_degraded": False,
                     "kungfu_cache_scope": scope}
         async def old(*args, **kwargs):
@@ -287,3 +406,76 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("purple", frozen["members"][0]["local_win_packet"]["equipment_state"])
         self.assertEqual([], frozen["members"][0]["local_win_packet"]["teammates"])
         queue.enqueue_ranking_member.assert_not_awaited()
+
+    async def test_full_statistics_skips_identity_evidence_enrichment_for_personal_history_members(self):
+        from src.utils.jjc_equipment_schema import validate_equipment_view
+        identity_evidence = SimpleNamespace(resolve=AsyncMock(return_value={
+            "status": "verified",
+            "global_id": "999888777",
+            "ranking_identity_evidence": {
+                "source": "match_detail_projection",
+                "match_id": 12345,
+                "canonical_identity_id": "should-not-attach",
+            },
+        }))
+        actual, _, _, queue, _, identities, inspect, snapshots = await self.personal_statistics(
+            equipment_enabled=1,
+            identity_evidence_service=identity_evidence,
+        )
+        frozen = actual["equipment_view"]
+        validate_equipment_view(frozen)
+        row = frozen["members"][0]
+        self.assertEqual("personal_history", row["kungfu_freshness"])
+        self.assertIsNone(row.get("global_id"))
+        self.assertNotIn("ranking_identity_evidence", row)
+        identity_evidence.resolve.assert_not_awaited()
+        queue.enqueue_ranking_member.assert_not_awaited()
+        self.assertEqual([], identities.calls)
+        self.assertEqual([], inspect.calls)
+        self.assertEqual([], snapshots.calls)
+
+    async def test_full_statistics_still_enriches_non_personal_found_members_without_global_id(self):
+        from src.services.jx3.jjc_ranking_equipment_view import JjcRankingEquipmentViewService
+        from tests.test_jjc_ranking_personal_history import (
+            member, raw_row, SCOPE as scope, ANCHOR, NOW as now)
+        from tests.test_jjc_ranking_equipment_view import FakeIdentities, FakeInspect, FakeSnapshots, FakeStats
+        identity_evidence = SimpleNamespace(resolve=AsyncMock(return_value={
+            "status": "verified",
+            "global_id": "999888777",
+            "ranking_identity_evidence": {
+                "source": "match_detail_projection",
+                "match_id": 12345,
+                "canonical_identity_id": "strip-me",
+            },
+        }))
+        identities, inspect, snapshots, stats = FakeIdentities([]), FakeInspect(), FakeSnapshots(), FakeStats()
+        equipment = JjcRankingEquipmentViewService(stats_repo=stats, identity_repo=identities,
+            inspect_repo=inspect, snapshot_repo=snapshots, scope=scope, clock=lambda: now)
+        self.addAsyncCleanup(equipment.close)
+        service = replace(self.service, equipment_service=equipment,
+            identity_evidence_service=identity_evidence,
+            kungfu_policy=KungfuPolicy(scope), kungfu_healer_list=["灵素"], kungfu_dps_list=[])
+        cached = dict(member(), found=True, kungfu="灵素", kungfu_id=10627,
+                      kungfu_freshness="fresh", kungfu_source="role_indicator", global_id=None)
+        resolved = {"members": [cached], "identities": [None], "refresh_degraded": False,
+                    "kungfu_cache_scope": scope}
+        flags = {"JJC_RANKING_KUNGFU_CACHE_ENABLED": 1, "JJC_KUNGFU_REFRESH_ENABLED": 0,
+                 "JJC_RANKING_VERIFIED_IDENTITY_ENABLED": 1,
+                 "JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED": 1,
+                 "JJC_RANKING_LOCAL_WIN_EQUIPMENT_ENABLED": 1}
+        queue = SimpleNamespace(enqueue_ranking_member=AsyncMock())
+        with ExitStack() as stack:
+            for key, value in flags.items():
+                stack.enter_context(patch("src.services.jx3.jjc_ranking.cfg." + key, value))
+            stack.enter_context(patch("src.services.jx3.jjc_ranking.time.time", return_value=now))
+            stack.enter_context(patch("src.services.jx3.jjc_ranking.logger", MagicMock()))
+            stack.enter_context(patch("src.services.jx3.jjc_ranking.JjcSyncRepo", return_value=queue))
+            stack.enter_context(patch.object(JjcRankingService, "resolve_ranking_kungfus", new=AsyncMock(return_value=resolved)))
+            actual = await service.get_ranking_kungfu_data({"cache_time": ANCHOR, "defaultWeek": 48, "data": [raw_row()]})
+        self.assertNotIn("error", actual)
+        identity_evidence.resolve.assert_awaited_once()
+        row = actual["equipment_view"]["members"][0]
+        self.assertEqual("999888777", row["global_id"])
+        self.assertTrue(row["ranking_identity_evidence"]["read_only"])
+        self.assertTrue(row["ranking_identity_evidence"]["classification_only"])
+        self.assertNotIn("canonical_identity_id", row["ranking_identity_evidence"])

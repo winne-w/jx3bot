@@ -4,7 +4,10 @@ from datetime import datetime
 from typing import Any
 
 from nonebot import logger
-from nonebot.adapters.onebot.v11 import Bot
+try:
+    from nonebot.adapters import Bot
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
 
 
 def register(driver: Any, bot_status: dict[str, Any]) -> None:

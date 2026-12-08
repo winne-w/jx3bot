@@ -4,9 +4,15 @@ import time
 from typing import Any
 
 import config as cfg
-from nonebot import get_driver, on_regex
-from nonebot.adapters.onebot.v11 import Event
+from nonebot import get_driver, logger, on_notice, on_regex
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
 from nonebot.rule import Rule
+
+from src.infra.qq_compat import get_user_id
 
 from src.plugins.jx3bot_handlers.announcements import register as register_announcements
 from src.plugins.jx3bot_handlers.baizhan import register as register_baizhan
@@ -21,6 +27,7 @@ from src.plugins.jx3bot_handlers.mingpian import register as register_mingpian
 from src.plugins.jx3bot_handlers.queries import register as register_queries
 from src.plugins.jx3bot_handlers.reminder import register as register_reminder
 from src.plugins.jx3bot_handlers.trade import register as register_trade
+from src.plugins.jx3bot_handlers.usage_guide import register as register_usage_guide
 from src.plugins.jx3bot_handlers.zili import register as register_zili
 from src.renderers.jx3.image import render_template_image
 from src.renderers.jx3.jjc_ranking import send_combined_ranking_image, send_split_ranking_images
@@ -87,7 +94,7 @@ zili = on_regex(cfg.REGEX_PATTERNS["资历查询"])
 
 
 async def _in_zili_session(event: Event) -> bool:
-    user_id = str(getattr(event, "user_id", ""))
+    user_id = get_user_id(event)
     if not user_id:
         return False
     session = user_sessions.get(user_id)
@@ -102,7 +109,7 @@ async def _in_zili_session(event: Event) -> bool:
 
 zili_choice = on_regex(cfg.REGEX_PATTERNS["资历选择"], rule=Rule(_in_zili_session))
 zhanji_ranking = on_regex(cfg.REGEX_PATTERNS["竞技排名"])
-jjc_sync_admin = on_regex(r'^/jjc同步.*')
+jjc_sync_admin = on_regex(r"^\s*/jjc同步.*")
 reminder = on_regex(cfg.REGEX_PATTERNS["提醒"], priority=5, block=True)
 reminder_all = on_regex(cfg.REGEX_PATTERNS["提醒所有人"], priority=5, block=True)
 reminder_list = on_regex(cfg.REGEX_PATTERNS["提醒列表"], priority=5, block=True)
@@ -127,7 +134,7 @@ register_announcements(
     skill_records_url=cfg.SKILL_records_URL,
 )
 
-help_cmd = on_regex(r"^帮助", priority=5)
+help_cmd = on_regex(r"^\s*/?帮助", priority=5)
 register_help(
     help_cmd,
     env,
@@ -136,6 +143,13 @@ register_help(
     load_groups=group_config_repo.load,
     format_time_duration=format_time_duration,
 )
+
+usage_guide_cmd = on_regex(
+    cfg.REGEX_PATTERNS.get("使用说明", r"^\s*/?(?:使用说明|权限说明|设置说明)\s*$"),
+    priority=5,
+    block=True,
+)
+register_usage_guide(usage_guide_cmd)
 
 register_exam(keju, jiaoyiget=fetch_json)
 register_fraud(pianzi, get=get, token=cfg.TOKEN)
@@ -189,3 +203,34 @@ register_jjc_match_data_sync(
     sync_service=jjc_match_data_sync_service,
     admin_qq=cfg.ADMIN_QQ,
 )
+
+try:
+    from nonebot.adapters.qq.event import GroupAddRobotEvent, GroupDelRobotEvent
+
+    qq_group_robot_notice = on_notice(priority=10, block=False)
+
+    @qq_group_robot_notice.handle()
+    async def _handle_qq_group_robot_notice(bot: Bot, event: Event) -> None:
+        if isinstance(event, GroupAddRobotEvent):
+            logger.info(
+                "QQ官方机器人入群事件: group_openid={} op_member_openid={}",
+                getattr(event, "group_openid", ""),
+                getattr(event, "op_member_openid", ""),
+            )
+            try:
+                await bot.send(
+                    event,
+                    "大家好，我是剑网3查询助手「一十七」！\n"
+                    "👉 请本群【群主】发送「@一十七 /使用说明」，按图文指引开启「获取群内全部消息」与「机器人主动在群聊内发言」权限；\n"
+                    "开启后即可免 @ 直接发送查询指令，并由管理员发送「/绑定 服务器名」启用本群功能！",
+                )
+            except Exception as exc:
+                logger.warning("入群引导消息发送失败: {}", exc)
+        elif isinstance(event, GroupDelRobotEvent):
+            logger.info(
+                "QQ官方机器人退群事件: group_openid={} op_member_openid={}",
+                getattr(event, "group_openid", ""),
+                getattr(event, "op_member_openid", ""),
+            )
+except ImportError:  # pragma: no cover
+    pass

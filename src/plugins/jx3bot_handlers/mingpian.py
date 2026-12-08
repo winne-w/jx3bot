@@ -4,10 +4,16 @@ import os
 from typing import Any, Annotated
 
 import aiofiles
-from nonebot.adapters.onebot.v11 import Bot, Event, Message, MessageSegment
+try:
+    from nonebot.adapters import Bot, Event
+except ImportError:  # pragma: no cover
+    Bot = Any  # type: ignore[assignment,misc]
+    Event = Any  # type: ignore[assignment,misc]
 from nonebot.params import RegexGroup
 
 from config import TOKEN, API_URLS
+from src.infra.qq_compat import get_group_id
+from src.renderers.jx3.image import send_image, send_text
 from src.services.jx3.command_context import (
     CommandContextError,
     fetch_jx3api_or_raise,
@@ -23,12 +29,9 @@ def register(mingpian_matcher: Any) -> None:
         bot: Bot, event: Event, foo: Annotated[tuple[Any, ...], RegexGroup()]
     ) -> None:
         try:
-            qufu, role_name = await resolve_server_and_name(foo, group_id=getattr(event, "group_id", None))
+            qufu, role_name = await resolve_server_and_name(foo, group_id=get_group_id(event))
         except CommandContextError as exc:
-            if exc.at_user:
-                await bot.send(event, MessageSegment.at(event.user_id) + Message(exc.message))
-            else:
-                await bot.send(event, Message(exc.message))
+            await send_text(bot, event, exc.message, at_user=exc.at_user)
             return
 
         mingpian_files = await get_image(qufu, role_name, free="1")
@@ -38,17 +41,9 @@ def register(mingpian_matcher: Any) -> None:
             try:
                 async with aiofiles.open(latest_file, "rb") as f:
                     image_bytes = await f.read()
-                await bot.send(
-                    event,
-                    MessageSegment.at(event.user_id)
-                    + Message("   查询结果")
-                    + MessageSegment.image(image_bytes),
-                )
+                await send_image(bot, event, image_bytes, at_user=True, prefix="   查询结果")
             except Exception as e:
-                await bot.send(
-                    event,
-                    MessageSegment.at(event.user_id) + Message(f"   发送图片失败: {str(e)}"),
-                )
+                await send_text(bot, event, f"   发送图片失败: {str(e)}", at_user=True)
             return
 
         try:
@@ -59,15 +54,12 @@ def register(mingpian_matcher: Any) -> None:
                 token=TOKEN,
             )
         except CommandContextError as exc:
-            await bot.send(event, MessageSegment.at(event.user_id) + Message(exc.message))
+            await send_text(bot, event, exc.message, at_user=True)
             return
 
         avatar_url, image_name = extract_avatar_meta(items, server=qufu, role_name=role_name)
         img = await download_avatar_if_needed(avatar_url, image_name)
         if not img:
-            await bot.send(event, MessageSegment.at(event.user_id) + Message("   查询结果为空：未获取到名片图片"))
+            await send_text(bot, event, "   查询结果为空：未获取到名片图片", at_user=True)
             return
-        await bot.send(
-            event,
-            MessageSegment.at(event.user_id) + Message("   查询结果") + MessageSegment.image(img),
-        )
+        await send_image(bot, event, img, at_user=True, prefix="   查询结果")

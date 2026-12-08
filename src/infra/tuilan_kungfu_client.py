@@ -146,9 +146,49 @@ class TuilanKungfuClient:
                 raise KungfuQueryError("scope_mismatch")
 
     @staticmethod
+    def _query_token_locator_matches(info: Dict[str, Any], identity: Dict[str, Any], role_id: str) -> bool:
+        """An opaque-query-token exception needs a complete, unambiguous locator.
+
+        This grants no live success. Sparse legacy responses retain their old
+        contract, but cannot open the new classification-only fallback.
+        """
+        for aliases, wanted in (
+            (("role_id", "roleId"), role_id),
+            (("name", "role_name", "roleName"), identity.get("name")),
+            (("zone",), identity.get("zone")),
+            (("server",), identity.get("server")),
+        ):
+            values = [info[key] for key in aliases if key in info and info[key] is not None]
+            if not values or not _text(wanted):
+                return False
+            if aliases[0] == "role_id":
+                if any(isinstance(value, bool) or not 0 < len(_text(value)) <= 19
+                       or not _text(value).isascii()
+                       or not _text(value).isdigit() or int(_text(value)) <= 0 for value in values):
+                    return False
+            elif any(not isinstance(value, str) or not value.strip() for value in values):
+                return False
+            if any(_text(value) != _text(wanted) for value in values):
+                return False
+        tokens = [info[key] for key in ("global_role_id", "globalRoleId")
+                  if key in info and info[key] is not None]
+        expected = identity.get("global_role_id")
+        return bool(tokens and all(
+            isinstance(value, str) and 5 < len(value) <= 256 and value.startswith("SK01-")
+            and value.isascii() and not any(char.isspace() or ord(char) < 32 or ord(char) == 127
+                                          for char in value)
+            for value in [expected] + tokens)
+            and all(value == tokens[0] for value in tokens))
+
+    @staticmethod
     def _check_identity(info: Any, identity: Dict[str, Any], role_id: str) -> None:
         if not isinstance(info, dict) or not info:
             raise KungfuQueryError("invalid_indicator")
+        for aliases in (("role_id", "roleId"), ("name", "role_name", "roleName"),
+                        ("global_role_id", "globalRoleId")):
+            values = [_text(info[key]) for key in aliases if key in info and info[key] is not None]
+            if values and any(value != values[0] for value in values):
+                raise KungfuQueryError("identity_mismatch")
         for aliases, wanted in (
             (("role_id", "roleId"), role_id),
             (("zone",), identity.get("zone")),
@@ -160,7 +200,9 @@ class TuilanKungfuClient:
         expected = _text(identity.get("global_role_id"))
         actual = _text(info.get("global_role_id") or info.get("globalRoleId"))
         if expected.startswith("SK01-") and actual and expected != actual:
-            raise KungfuQueryError("identity_mismatch")
+            code = ("query_token_mismatch" if TuilanKungfuClient._query_token_locator_matches(
+                info, identity, role_id) else "identity_mismatch")
+            raise KungfuQueryError(code)
 
     async def _query(self, identity: Dict[str, Any], scope: Dict[str, Any]) -> Dict[str, Any]:
         role_id = _text(identity.get("game_role_id") or identity.get("role_id"))

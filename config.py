@@ -5,7 +5,25 @@
 import json
 import logging
 import os
-ADMIN_QQ = [595910443]
+def _env_csv_list(name: str) -> list[str]:
+    raw = os.getenv(name, "")
+    if not raw or not str(raw).strip():
+        return []
+    return [part.strip() for part in str(raw).split(",") if part.strip()]
+
+
+def _build_admin_qq() -> list:
+    env_items = _env_csv_list("ADMIN_QQ")
+    if not env_items:
+        return [595910443]
+    parsed = []
+    for item in env_items:
+        parsed.append(int(item) if item.isdigit() else item)
+    return parsed
+
+
+ADMIN_QQ = _build_admin_qq()
+ADMIN_OPENIDS = _env_csv_list("ADMIN_OPENIDS")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -16,6 +34,15 @@ def _env_int(name: str, default: int) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+# QQ 官方开放平台机器人配置（留空则不启动官方 QQ 适配器，可通过环境变量或 runtime_config.json 配置）
+QQ_APP_ID = os.getenv("QQ_APP_ID", "").strip()
+QQ_APP_SECRET = os.getenv("QQ_APP_SECRET", "").strip()
+QQ_IS_SANDBOX = _env_int("QQ_IS_SANDBOX", 0)
+# 旧个人号（OneBot V11 / NapCat）接入与主动推送开关，默认关闭，仅保留官方 QQ 机器人推送
+ONEBOT_ENABLED = _env_int("ONEBOT_ENABLED", 0)
+ONEBOT_PUSH_ENABLED = _env_int("ONEBOT_PUSH_ENABLED", 0)
 
 
 def _local_equipment_flag(value, *, source):
@@ -68,27 +95,28 @@ IMAGE_CACHE_DIR = "mpimg"
 
 # 命令正则表达式模式
 REGEX_PATTERNS = {
-    "烟花查询": r"^烟花 (?P<value1>[\S]+)$|^烟花 (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "奇遇查询": r"^奇遇 (?P<value1>[\S]+)$|^奇遇 (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "装备查询": r"^(?:装备|属性|装分)\s+(?P<equipment_args>[^\r\n]+)$",
-    "在线查询": r"^(?:在线|在线状态|角色在线) (?P<value1>[\S]+)$|^(?:在线|在线状态|角色在线) (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "竞技查询": r"^(?:战绩|竞技) (?P<value1>[\S]+)$|^(?:战绩|竞技) (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "副本查询": r"^(?:副本|秘境) (?P<value1>[\S]+)$|^(?:副本|秘境) (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "骗子查询": r"^(?:骗子|查人) (?P<value1>[\S]+)$|^(?:骗子|查人) (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "科举答题": r"^(?:答题|~！) (?P<value1>[\S]+)$|^(?:答题|~！) (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "技改": r"^\s*技改\s*$",
-    "更新": r"^\s*更新\s*$",
-    "活动": r"^\s*活动\s*$",
-    "百战查询": r"^\s*百战(?:\s+[\S]+(?:\s+[\S]+)?)?\s*$",
-    "交易行查询": r"^(?:交易行|交易行) (?P<value1>[\S]+)$|^(?:交易行|交易行) (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "名片查询": r"^名片 (?P<value1>[\S]+)$|^名片 (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "资历查询": r"^(?:资历|资历分布) (?P<value1>[\S]+)$|^(?:资历|资历分布) (?P<server>[\S]+) (?P<value2>[\S]+)$",
-    "资历选择": r"^(\d+)$",  # 用于匹配用户回复的数字序号
-    "竞技排名": r"^\s*(?:竞技排名(?:统计)?|竞排名)(?:\s+(?:拆分|橙武占比|缓存心法|(?i:debug)|tag=\S*))*\s*$",
-    "提醒所有人": r"^\s*提醒所有人\s+(\d{12})\s+(.+?)\s*$",
-    "提醒": r"^\s*提醒\s+(\d{12})\s+(.+?)\s*$",
-    "提醒列表": r"^\s*提醒列表\s*$",
-    "取消提醒": r"^\s*取消提醒\s*$",
+    "烟花查询": r"^\s*/?烟花\s+(?P<value1>[\S]+)\s*$|^\s*/?烟花\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "奇遇查询": r"^\s*/?奇遇\s+(?P<value1>[\S]+)\s*$|^\s*/?奇遇\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "装备查询": r"^\s*/?(?:装备|属性|装分)\s+(?P<equipment_args>[^\r\n]+)$",
+    "在线查询": r"^\s*/?(?:在线|在线状态|角色在线)\s+(?P<value1>[\S]+)\s*$|^\s*/?(?:在线|在线状态|角色在线)\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "竞技查询": r"^\s*/?(?:战绩|竞技)\s+(?P<value1>[\S]+)\s*$|^\s*/?(?:战绩|竞技)\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "副本查询": r"^\s*/?(?:副本|秘境)\s+(?P<value1>[\S]+)\s*$|^\s*/?(?:副本|秘境)\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "骗子查询": r"^\s*/?(?:骗子|查人)\s+(?P<value1>[\S]+)\s*$|^\s*/?(?:骗子|查人)\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "科举答题": r"^\s*/?(?:答题|~！)\s+(?P<value1>[\S]+)\s*$|^\s*/?(?:答题|~！)\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "技改": r"^\s*/?技改\s*$",
+    "更新": r"^\s*/?更新\s*$",
+    "活动": r"^\s*/?活动\s*$",
+    "百战查询": r"^\s*/?百战(?:\s+[\S]+(?:\s+[\S]+)?)?\s*$",
+    "交易行查询": r"^\s*/?(?:交易行|交易行)\s+(?P<value1>[\S]+)\s*$|^\s*/?(?:交易行|交易行)\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "名片查询": r"^\s*/?名片\s+(?P<value1>[\S]+)\s*$|^\s*/?名片\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "资历查询": r"^\s*/?(?:资历|资历分布)\s+(?P<value1>[\S]+)\s*$|^\s*/?(?:资历|资历分布)\s+(?P<server>[\S]+)\s+(?P<value2>[\S]+)\s*$",
+    "资历选择": r"^\s*(\d+)\s*$",  # 用于匹配用户回复的数字序号
+    "竞技排名": r"^\s*/?(?:竞技排名(?:统计)?|竞排名)(?:\s+(?:拆分|橙武占比|缓存心法|(?i:debug)|tag=\S*))*\s*$",
+    "提醒所有人": r"^\s*/?提醒所有人\s+(\d{12})\s+(.+?)\s*$",
+    "提醒": r"^\s*/?提醒\s+(\d{12})\s+(.+?)\s*$",
+    "提醒列表": r"^\s*/?提醒列表\s*$",
+    "取消提醒": r"^\s*/?取消提醒\s*$",
+    "使用说明": r"^\s*/?(?:使用说明|权限说明|设置说明)\s*$",
 }
 
 # 定义一个包含文本的列表
@@ -135,6 +163,7 @@ TUILAN_AUTH_ALERT_COOLDOWN_SECONDS = _env_int("TUILAN_AUTH_ALERT_COOLDOWN_SECOND
 # status_monitor 其他配置（可用环境变量覆盖）
 # NapCat 地址（必须包含 http/https，容器内访问宿主机端口映射的常见写法）：
 # - http://172.17.0.1:3001
+STATUS_MONITOR_NAPCAT_ENABLED = _env_int("STATUS_MONITOR_NAPCAT_ENABLED", 0)
 STATUS_MONITOR_NAPCAT_ADDR = os.getenv("STATUS_MONITOR_NAPCAT_ADDR", "http://172.17.0.1:3001")
 STATUS_MONITOR_BASE_URL = ""
 STATUS_MONITOR_ADMIN_USERNAME = ""
@@ -163,9 +192,11 @@ JJC_RANKING_KUNGFU_CACHE_ENABLED = _env_int("JJC_RANKING_KUNGFU_CACHE_ENABLED", 
 # Independent rollout: verified read-only identity links and historical classification.
 JJC_RANKING_VERIFIED_IDENTITY_ENABLED = _env_int("JJC_RANKING_VERIFIED_IDENTITY_ENABLED", 0)
 JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED = _env_int("JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED", 0)
+JJC_RANKING_UPSTREAM_TIMEOUT_BREAKER = _env_int("JJC_RANKING_UPSTREAM_TIMEOUT_BREAKER", 0)
 JJC_KUNGFU_REFRESH_ENABLED = _env_int("JJC_KUNGFU_REFRESH_ENABLED", 0)
 JJC_KUNGFU_REFRESH_SECONDS = _env_int("JJC_KUNGFU_REFRESH_SECONDS", 21600)
 JJC_KUNGFU_MAX_STALE_SECONDS = _env_int("JJC_KUNGFU_MAX_STALE_SECONDS", 86400)
+JJC_KUNGFU_USE_EXPIRED_CACHE = _env_int("JJC_KUNGFU_USE_EXPIRED_CACHE", 0)
 JJC_KUNGFU_TRACK_SECONDS = _env_int("JJC_KUNGFU_TRACK_SECONDS", 172800)
 
 # 排名展示与本地最新胜场装备独立开关，默认关闭，变更后重启。
@@ -219,9 +250,11 @@ RUNTIME_CONFIG_KEYS = {
     "JJC_RANKING_KUNGFU_CACHE_ENABLED": int,
     "JJC_RANKING_VERIFIED_IDENTITY_ENABLED": int,
     "JJC_RANKING_LOCAL_KUNGFU_FALLBACK_ENABLED": int,
+    "JJC_RANKING_UPSTREAM_TIMEOUT_BREAKER": int,
     "JJC_KUNGFU_REFRESH_ENABLED": int,
     "JJC_KUNGFU_REFRESH_SECONDS": int,
     "JJC_KUNGFU_MAX_STALE_SECONDS": int,
+    "JJC_KUNGFU_USE_EXPIRED_CACHE": int,
     "JJC_KUNGFU_TRACK_SECONDS": int,
     "JJC_ROLE_IDENTITY_RECOVERY_ENABLED": int,
     "TOKEN": str,
@@ -244,7 +277,14 @@ RUNTIME_CONFIG_KEYS = {
     "STATUS_MONITOR_EMAIL_SUBJECT": str,
     "STATUS_MONITOR_OFFLINE_GRACE_SECONDS": int,
     "STATUS_MONITOR_OFFLINE_FAIL_THRESHOLD": int,
+    "STATUS_MONITOR_NAPCAT_ENABLED": int,
     "TUILAN_AUTH_ALERT_COOLDOWN_SECONDS": int,
+    "QQ_APP_ID": str,
+    "QQ_APP_SECRET": str,
+    "QQ_IS_SANDBOX": int,
+    "ADMIN_OPENIDS": str,
+    "ONEBOT_ENABLED": int,
+    "ONEBOT_PUSH_ENABLED": int,
 }
 
 if os.path.exists(RUNTIME_CONFIG_FILE):
@@ -259,6 +299,12 @@ if os.path.exists(RUNTIME_CONFIG_FILE):
                     elif _key in ("JJC_RANKING_DISPLAY_QUERY_ENABLED", "JJC_RANKING_DISPLAY_OVERLAY_ENABLED"):
                         _flag = _runtime_config[_key]
                         globals()[_key] = int((type(_flag) is int and _flag == 1) or (type(_flag) is str and _flag.strip() == "1"))
+                    elif _key == "ADMIN_OPENIDS":
+                        _raw_openids = _runtime_config[_key]
+                        if isinstance(_raw_openids, list):
+                            globals()[_key] = [str(x).strip() for x in _raw_openids if str(x).strip()]
+                        else:
+                            globals()[_key] = [p.strip() for p in str(_raw_openids).split(",") if p.strip()]
                     else:
                         globals()[_key] = _type(_runtime_config[_key])
                 except (TypeError, ValueError):

@@ -1693,9 +1693,11 @@
     <script src="jjc-equipment-view.js?contract=2&amp;v=20261130"></script>
     <script>
         const BASE_API = "/jx3bot/api/jjc/ranking-stats";
+        const KUNGFU_CATALOG_API = "/jx3bot/api/jjc/kungfu-catalog";
         const SEASONS_API = `${BASE_API}?action=seasons`;
         const DEFAULT_READ_API = `${BASE_API}?action=read`;
         const params = new URLSearchParams(window.location.search);
+        const kungfuCatalogApiUrl = params.get("kungfu_catalog_api") || KUNGFU_CATALOG_API;
         const seasonsApiUrl = params.get("seasons_api") || SEASONS_API;
         const seasonHistoryApiBase = params.get("season_history_api") || BASE_API;
         const readApiBase = params.get("api") || DEFAULT_READ_API;
@@ -1713,40 +1715,40 @@
             { key: "top_50", label: "前50" },
         ];
 
-        const kungfuIconIdByName = {
-            "易筋经": "10003",
-            "紫霞功": "10014",
-            "太虚剑意": "10015",
-            "花间游": "10021",
-            "离经易道": "10028",
-            "傲血战意": "10026",
-            "铁牢律": "10062",
-            "冰心诀": "10081",
-            "云裳心经": "10080",
-            "毒经": "10175",
-            "补天诀": "10176",
-            "山居剑意": "10145",
-            "问水诀": "10144",
-            "天罗诡道": "10225",
-            "惊羽诀": "10224",
-            "分山劲": "10390",
-            "铁骨衣": "10389",
-            "笑尘诀": "10268",
-            "焚影圣诀": "10242",
-            "明尊琉璃体": "10243",
-            "莫问": "10447",
-            "相知": "10448",
-            "北傲诀": "10464",
-            "凌海诀": "10533",
-            "隐龙诀": "10585",
-            "无方": "10627",
-            "灵素": "10626",
-            "孤锋诀": "10698",
-            "山海心诀": "10756",
-            "周天功": "10786",
-            "太玄经": "10615",
-            "幽罗引": "10821",
-        };
+        const kungfuIconIdByName = {};
+        const laneKungfuCatalog = { healer: [], dps: [] };
+
+        function applyKungfuCatalog(data) {
+            if (!data || typeof data !== "object") {
+                return;
+            }
+            const kungfus = Array.isArray(data.kungfus) ? data.kungfus : [];
+            kungfus.forEach((item) => {
+                if (!item || typeof item !== "object") {
+                    return;
+                }
+                const name = String(item.name || "").trim();
+                const iconId = item.icon_id ?? item.id;
+                if (name && iconId !== undefined && iconId !== null && String(iconId).trim()) {
+                    kungfuIconIdByName[name] = String(iconId).trim();
+                }
+            });
+            const lanes = data.ranking_lanes && typeof data.ranking_lanes === "object" ? data.ranking_lanes : null;
+            ["healer", "dps"].forEach((laneKey) => {
+                if (lanes && Array.isArray(lanes[laneKey])) {
+                    laneKungfuCatalog[laneKey] = lanes[laneKey]
+                        .map((name) => String(name || "").trim())
+                        .filter(Boolean);
+                    return;
+                }
+                if (kungfus.length) {
+                    laneKungfuCatalog[laneKey] = kungfus
+                        .filter((item) => item && item.category === laneKey && item.show_in_ranking_when_zero !== false)
+                        .map((item) => String(item.name || "").trim())
+                        .filter(Boolean);
+                }
+            });
+        }
 
         const subtitle = document.getElementById("subtitle");
         const grid = document.getElementById("grid");
@@ -2942,6 +2944,11 @@
                 detailListNode.innerHTML = "<div class='muted'>缺少详情参数</div>";
                 return;
             }
+            if (detailsNode.dataset.count === "0") {
+                detailListNode.innerHTML = "<div class='muted'>暂无明细</div>";
+                detailListNode.dataset.loaded = "true";
+                return;
+            }
 
             if (equipmentViewState?.current && !isPeakTab(currentOuterTab)) {
                 const members = equipmentAPI.visibleMembers(equipmentViewState.current, rangeKey, currentOuterTab)
@@ -2992,30 +2999,51 @@
         function renderList(rangeKey, laneName, list, validCount, legendaryCountMap, overlayEnabled = showLegendaryOverlay) {
             const maxCount = list.reduce((maxValue, item) => Math.max(maxValue, item[1]), 1);
             return list.map(([kungfu, count]) => {
-                const percent = validCount > 0 ? (count / validCount) * 100 : 0;
+                const numericCount = Number(count || 0);
+                const percent = validCount > 0 ? (numericCount / validCount) * 100 : 0;
                 const legendaryCount = Number((legendaryCountMap || {})[kungfu] || 0);
-                const legendaryPercent = count > 0 ? (legendaryCount / count) * 100 : 0;
+                const legendaryPercent = numericCount > 0 ? (legendaryCount / numericCount) * 100 : 0;
                 const overlayPercent = overlayEnabled ? legendaryPercent : 0;
+                const emptyDetail = numericCount <= 0;
                 return `
-                    <details class="detail" data-range="${rangeKey}" data-lane="${laneName}" data-kungfu="${encodeURIComponent(kungfu)}">
+                    <details class="detail" data-range="${rangeKey}" data-lane="${laneName}" data-kungfu="${encodeURIComponent(kungfu)}" data-count="${numericCount}">
                         <summary>
                             <div class="bar-row">
                                 <div class="bar-kungfu"><span class="arrow">›</span>${escapeHtml(kungfu)}</div>
                                 <div class="bar">
-                                    <div class="bar-fill" style="width:${(count / maxCount) * 100}%">
+                                    <div class="bar-fill" style="width:${(numericCount / maxCount) * 100}%">
                                         <div class="bar-legendary" style="width:${overlayPercent}%"></div>
                                     </div>
                                 </div>
-                                <div class="bar-value">${count}</div>
+                                <div class="bar-value">${numericCount}</div>
                                 <div class="bar-percent">${percent.toFixed(1)}%</div>
                             </div>
                         </summary>
-                        <div class="detail-list" data-loaded="false">
-                            <div class='muted'>展开后加载明细</div>
+                        <div class="detail-list" data-loaded="${emptyDetail ? "true" : "false"}">
+                            <div class='muted'>${emptyDetail ? "暂无明细" : "展开后加载明细"}</div>
                         </div>
                     </details>
                 `;
             }).join("");
+        }
+
+        function completeLaneKungfuList(laneName, list) {
+            const normalized = Array.isArray(list)
+                ? list.map(([kungfu, count]) => [kungfu, Number(count || 0)])
+                : [];
+            const catalog = laneKungfuCatalog[laneName] || [];
+            if (!catalog.length) {
+                return normalized;
+            }
+            const seen = new Set(normalized.map(([kungfu]) => kungfu));
+            const completed = normalized.slice();
+            catalog.forEach((kungfu) => {
+                if (!seen.has(kungfu)) {
+                    completed.push([kungfu, 0]);
+                    seen.add(kungfu);
+                }
+            });
+            return completed;
         }
 
         function hasIncompleteEquipment(...lanes) {
@@ -3046,8 +3074,12 @@
             const healer = stats.healer || {};
             const dps = stats.dps || {};
             const minScore = healer.min_score ?? dps.min_score ?? "-";
-            const healerList = healer.list || [];
-            const dpsList = dps.list || [];
+            const healerList = outerTab === "purple" && hasIncompleteEquipment(healer)
+                ? []
+                : completeLaneKungfuList("healer", healer.list || []);
+            const dpsList = outerTab === "purple" && hasIncompleteEquipment(dps)
+                ? []
+                : completeLaneKungfuList("dps", dps.list || []);
             const healerLegendaryCountMap = healer.legendary_count_map || {};
             const dpsLegendaryCountMap = dps.legendary_count_map || {};
             const titleSuffix = outerTab === "purple" ? "（紫武）" : "";
@@ -3764,7 +3796,25 @@
                 retryBtn.className = "status-retry-btn";
                 retryBtn.textContent = "重试";
                 retryBtn.addEventListener("click", function () {
-                    loadDateList();
+                    async function loadKungfuCatalog() {
+            try {
+                const response = await fetch(kungfuCatalogApiUrl, { cache: "no-store" });
+                if (!response.ok) {
+                    return;
+                }
+                const payload = await response.json();
+                const data = unwrapResponse(payload);
+                applyKungfuCatalog(data);
+                if (currentStats && currentInnerView === "distribution") {
+                    renderCurrentView();
+                }
+            } catch (_error) {
+                // Keep page usable if catalog metadata endpoint is temporarily unavailable.
+            }
+        }
+
+        loadKungfuCatalog();
+        loadDateList();
                 });
                 listContainer.appendChild(msgNode);
                 listContainer.appendChild(retryBtn);
@@ -4400,7 +4450,9 @@
                 const minScore = range.healer?.min_score ?? range.dps?.min_score ?? "-";
                 const lanes = [["healer", "奶妈"], ["dps", "DPS"]].map(([key, label]) => {
                     const lane = range[key] || {};
-                    const list = lane.list || [];
+                    const list = exportTab === "purple" && hasIncompleteEquipment(lane)
+                        ? []
+                        : completeLaneKungfuList(key, lane.list || []);
                     return `
                         <article class="export-lane" data-lane="${key}">
                             <h2>${escapeHtml(config.label)} ${label}心法（${escapeHtml(minScore)}）</h2>
@@ -4757,6 +4809,24 @@
             else activateRankingDisplays();
         }, true);
 
+        async function loadKungfuCatalog() {
+            try {
+                const response = await fetch(kungfuCatalogApiUrl, { cache: "no-store" });
+                if (!response.ok) {
+                    return;
+                }
+                const payload = await response.json();
+                const data = unwrapResponse(payload);
+                applyKungfuCatalog(data);
+                if (currentStats && currentInnerView === "distribution") {
+                    renderCurrentView();
+                }
+            } catch (_error) {
+                // Keep page usable if catalog metadata endpoint is temporarily unavailable.
+            }
+        }
+
+        loadKungfuCatalog();
         loadDateList();
 
         if (grid) {

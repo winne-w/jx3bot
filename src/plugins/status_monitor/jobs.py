@@ -1,15 +1,30 @@
+from __future__ import annotations
+
 from src.infra.group_delivery import send_group_msg
+from src.infra.qq_compat import (
+    build_bot_message,
+    is_onebot_bot,
+    is_onebot_push_enabled,
+    is_qq_official_bot,
+    normalize_group_id_for_bot,
+    select_bot_for_group,
+    select_bot_for_user,
+    send_private_message_compat,
+)
 import asyncio
 import json
 import re
 import time
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import config as cfg
 import httpx
 from nonebot import get_driver, logger
-from nonebot.adapters.onebot.v11 import MessageSegment
+try:
+    from nonebot.adapters.onebot.v11 import MessageSegment
+except ImportError:  # pragma: no cover
+    MessageSegment = None  # type: ignore[assignment]
 from nonebot_plugin_apscheduler import scheduler
 
 from src.services.jx3.jjc_peak_score_ranking import JjcPeakScoreRankingService
@@ -44,6 +59,24 @@ except Exception:
     SKILL_records_URL = ""
     calendar_URL = ""
     jx3box_URL = ""
+
+
+def _resolve_daily_gte_hour(value: Any, default: int = 9) -> int:
+    if isinstance(value, (bool, float)):
+        logger.warning("status_monitor 非法 calendar_time 配置 {!r}，回退默认值 {}", value, default)
+        return default
+    try:
+        hour = int(value)
+    except (TypeError, ValueError):
+        logger.warning("status_monitor 非法 calendar_time 配置 {!r}，回退默认值 {}", value, default)
+        return default
+    if 0 <= hour <= 23:
+        return hour
+    logger.warning("status_monitor calendar_time 超出 0-23 范围 ({!r})，回退默认值 {}", value, default)
+    return default
+
+
+_DAILY_GTE_HOUR = _resolve_daily_gte_hour(calendar_time)
 
 
 BOT_INITIALIZED = False
@@ -95,24 +128,79 @@ def _get_admin_qq_list() -> List[int]:
     return admins
 
 
+def _get_admin_openids_list() -> List[str]:
+    raw_openids = getattr(cfg, "ADMIN_OPENIDS", None)
+    if raw_openids is None:
+        return []
+    if isinstance(raw_openids, str):
+        candidates = [part.strip() for part in raw_openids.split(",") if part.strip()]
+    else:
+        try:
+            candidates = [str(item).strip() for item in raw_openids if item is not None and str(item).strip()]
+        except TypeError:
+            return []
+    result: List[str] = []
+    seen = set()
+    for item in candidates:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return result
+
+
+def _collect_admin_targets() -> List[Tuple[Any, str]]:
+    targets: List[Tuple[Any, str]] = []
+    if is_onebot_push_enabled(cfg):
+        targets.extend((qq, "onebot") for qq in _get_admin_qq_list())
+    for openid in _get_admin_openids_list():
+        targets.append((openid, "qq"))
+    return targets
+
+
+def _resolve_admin_bot(explicit_bot: Any, admin_target: Any, hint: str) -> Any:
+    if explicit_bot is not None:
+        if hint == "qq" and is_qq_official_bot(explicit_bot):
+            return explicit_bot
+        if hint == "onebot" and is_onebot_bot(explicit_bot) and is_onebot_push_enabled(cfg):
+            return explicit_bot
+    bots = getattr(get_driver(), "bots", None) or {}
+    return select_bot_for_user(admin_target, adapter_hint=hint, bots=bots, app_config=cfg)
+
+
+async def _send_admin_dm(target_bot: Any, admin_target: Any, hint: str, message: str) -> None:
+    if hint == "qq" or is_qq_official_bot(target_bot):
+        await send_private_message_compat(target_bot, admin_target, message)
+    else:
+        await target_bot.send_private_msg(user_id=admin_target, message=message)
+
+
+def _has_any_active_bot() -> bool:
+    if BOT_INITIALIZED:
+        return True
+    bots = getattr(get_driver(), "bots", None) or {}
+    return bool(bots)
+
+
 async def notify_jjc_ranking_failure(bot, detail: str) -> None:
     message = f"竞技排名定时任务统计失败：{detail}"
-    if bot is None:
-        bot = next(iter(get_driver().bots.values()), None)
-    if bot is None:
+    bots = getattr(get_driver(), "bots", None) or {}
+    if bot is None and not bots:
         logger.warning("status_monitor QQ 未连接，无法私聊管理员: {}", message)
         return
-    admin_qqs = _get_admin_qq_list()
-    if not admin_qqs:
+    admin_targets = _collect_admin_targets()
+    if not admin_targets:
         logger.warning("status_monitor 未配置有效 ADMIN_QQ，无法私聊管理员: {}", message)
         return
-    for admin_qq in admin_qqs:
+    for admin_target, hint in admin_targets:
+        target_bot = _resolve_admin_bot(bot, admin_target, hint)
+        if target_bot is None:
+            continue
         try:
-            await bot.send_private_msg(user_id=admin_qq, message=message)
+            await _send_admin_dm(target_bot, admin_target, hint, message)
         except Exception as exc:
             logger.warning(
                 "status_monitor 通知竞技排名统计失败给管理员{}时出错: {}",
-                admin_qq,
+                admin_target,
                 exc,
             )
 
@@ -122,14 +210,13 @@ async def notify_jjc_ranking_missing_kungfu(
 ) -> None:
     if not missing_kungfu_lines:
         return
-    if bot is None:
-        bot = next(iter(get_driver().bots.values()), None)
-    if bot is None:
+    bots = getattr(get_driver(), "bots", None) or {}
+    if bot is None and not bots:
         logger.warning("status_monitor QQ 未连接，无法私聊管理员未查询到心法的角色")
         return
 
-    admin_qqs = _get_admin_qq_list()
-    if not admin_qqs:
+    admin_targets = _collect_admin_targets()
+    if not admin_targets:
         logger.warning(
             "status_monitor 未配置有效 ADMIN_QQ，无法私聊未查询到心法的角色（共{}人）",
             len(missing_kungfu_lines),
@@ -146,16 +233,22 @@ async def notify_jjc_ranking_missing_kungfu(
         chunk_message = "\n".join(missing_kungfu_lines[start:end])
         chunks.append(f"{chunk_header}\n{chunk_message}")
 
-    total_admins = len(admin_qqs)
+    resolved_admins: List[Tuple[Any, str, Any]] = []
+    for admin_target, hint in admin_targets:
+        target_bot = _resolve_admin_bot(bot, admin_target, hint)
+        if target_bot is not None:
+            resolved_admins.append((admin_target, hint, target_bot))
+
+    total_admins = len(resolved_admins)
     total_chunks = len(chunks)
-    for admin_idx, admin_qq in enumerate(admin_qqs):
+    for admin_idx, (admin_target, hint, target_bot) in enumerate(resolved_admins):
         for chunk_idx, chunk in enumerate(chunks, start=1):
             try:
-                await bot.send_private_msg(user_id=admin_qq, message=chunk)
+                await _send_admin_dm(target_bot, admin_target, hint, chunk)
             except Exception as exc:
                 logger.warning(
                     "status_monitor 通知未查询到心法的角色给管理员{}（第{}/{}片）时出错: {}",
-                    admin_qq,
+                    admin_target,
                     chunk_idx,
                     total_chunks,
                     exc,
@@ -171,7 +264,7 @@ def log_startup() -> None:
     logger.info("status_monitor 开服监控已启动，API: {} 延时{}分钟", STATUS_check_API, STATUS_check_time)
     logger.info("status_monitor 新闻监控已启动，API: {} 延时{}分钟", NEWS_API_URL, NEWS_records_time)
     logger.info("status_monitor 技改监控已启动，API: {} 延时{}分钟", SKILL_records_URL, NEWS_records_time)
-    logger.info("status_monitor 日常监控已启动，每天{}点推送", calendar_time)
+    logger.info("status_monitor 日常监控已启动，每天{}点推送", _DAILY_GTE_HOUR)
 
 
 def format_time(timestamp):
@@ -358,12 +451,15 @@ def _is_onebot_status_healthy(payload: object) -> tuple[bool, str]:
 
 async def check_napcat_connection_status() -> tuple[bool, str, str]:
     """基于 NoneBot 反向 WebSocket 连接与 bot.get_status() 检测 NapCat / QQ 在线状态。"""
+    if int(getattr(cfg, "STATUS_MONITOR_NAPCAT_ENABLED", 0)) == 0:
+        return True, "disabled", "NapCat 监控已关闭"
+
     driver = get_driver()
     bots = getattr(driver, "bots", None) or {}
-    if not bots:
+    bot_items = [(bid, b) for bid, b in bots.items() if is_onebot_bot(b)]
+    if not bot_items:
         return False, "reverse_ws_disconnected", "未检测到已连接的 NapCat 机器人（反向 WebSocket 已断开或尚未连接）"
 
-    bot_items = list(bots.items())
     for bot_id, bot in bot_items:
         get_status = getattr(bot, "get_status", None)
         if not callable(get_status):
@@ -448,9 +544,9 @@ async def mail_records():
             logger.warning("status_monitor 掉线告警邮件发送失败")
 
 
-@scheduler.scheduled_job("interval", minutes=NEWS_records_time)
+@scheduler.scheduled_job("interval", minutes=NEWS_records_time, max_instances=1)
 async def check_records():
-    if BOT_INITIALIZED:
+    if _has_any_active_bot():
         global previous_records_ids
         try:
             if not previous_records_ids:
@@ -478,38 +574,51 @@ async def check_records():
             if new_records_ids:
                 logger.info("status_monitor 检测到{}条新增技改", len(new_records_ids))
 
+                bots = getattr(get_driver(), "bots", None) or {}
+                if not bots:
+                    logger.warning(
+                        "status_monitor QQ 未连接，暂缓推进技改缓存，等待重连后补推{}条新增技改",
+                        len(new_records_ids),
+                    )
+                    return
+
                 new_records = [
                     record
                     for record in current_records
                     if str(record.get("id", "")) in new_records_ids
                 ]
 
-                if get_driver().bots:
-                    bot = list(get_driver().bots.values())[0]
-                    groups_config = await group_config_repo.load()
+                groups_config = await group_config_repo.load()
 
-                    for gid, config in groups_config.items():
-                        try:
-                            if not isinstance(config, dict) or config.get("技改推送", False) is False:
-                                continue
+                for gid, config in groups_config.items():
+                    try:
+                        if not isinstance(config, dict) or config.get("技改推送", False) is False:
+                            continue
+                        target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
+                        if target_bot is None:
+                            continue
 
-                            for record in new_records:
-                                record_class = "官方公告"
-                                title = record.get("title", "无标题")
-                                url = record.get("url", "")
-                                date = format_time(record.get("time", 0))
+                        for record in new_records:
+                            record_class = "官方公告"
+                            title = record.get("title", "无标题")
+                            url = record.get("url", "")
+                            date = format_time(record.get("time", 0))
 
-                                message = (
-                                    f"{record_class}\n"
-                                    f"标题：{title}\n"
-                                    f"链接：{url}\n"
-                                    f"日期：{date}"
-                                )
+                            message = (
+                                f"{record_class}\n"
+                                f"标题：{title}\n"
+                                f"链接：{url}\n"
+                                f"日期：{date}"
+                            )
 
-                                await send_group_msg(bot, group_id=int(gid), message=message)
-                                logger.info("status_monitor 向群{}推送技改: {}", gid, title)
-                        except Exception as e:
-                            logger.warning("status_monitor 向群{}推送技改失败: {}", gid, e)
+                            await send_group_msg(
+                                target_bot,
+                                group_id=normalize_group_id_for_bot(target_bot, gid),
+                                message=message,
+                            )
+                            logger.info("status_monitor 向群{}推送技改: {}", gid, title)
+                    except Exception as e:
+                        logger.warning("status_monitor 向群{}推送技改失败: {}", gid, e)
 
             previous_records_ids = current_records_ids
             await save_id_set(previous_records_ids, "records_ids")
@@ -517,9 +626,9 @@ async def check_records():
             logger.warning("status_monitor 检查技改出错: {}", e)
 
 
-@scheduler.scheduled_job("interval", minutes=NEWS_records_time)
+@scheduler.scheduled_job("interval", minutes=NEWS_records_time, max_instances=1)
 async def check_news():
-    if BOT_INITIALIZED:
+    if _has_any_active_bot():
         global previous_news_ids
         try:
             if not previous_news_ids:
@@ -538,9 +647,7 @@ async def check_news():
             current_news = [
                 item
                 for item in current_news
-                if "武学" not in item.get("title", "")
-                and "版本" not in item.get("title", "")
-                and "维护" not in item.get("title", "")
+                if "武学" not in (item.get("title") or "")
             ]
             current_news_ids = {str(news["id"]) for news in current_news}
 
@@ -553,34 +660,47 @@ async def check_news():
             new_news_ids = current_news_ids - previous_news_ids
             if new_news_ids:
                 logger.info("status_monitor 检测到{}条新增新闻", len(new_news_ids))
+
+                bots = getattr(get_driver(), "bots", None) or {}
+                if not bots:
+                    logger.warning(
+                        "status_monitor QQ 未连接，暂缓推进新闻缓存，等待重连后补推{}条新增新闻",
+                        len(new_news_ids),
+                    )
+                    return
+
                 new_news = [news for news in current_news if str(news["id"]) in new_news_ids]
+                groups_config = await group_config_repo.load()
 
-                if get_driver().bots:
-                    bot = list(get_driver().bots.values())[0]
-                    groups_config = await group_config_repo.load()
+                for gid, config in groups_config.items():
+                    try:
+                        if not isinstance(config, dict) or config.get("新闻推送", False) is False:
+                            continue
+                        target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
+                        if target_bot is None:
+                            continue
 
-                    for gid, config in groups_config.items():
-                        try:
-                            if not isinstance(config, dict) or config.get("新闻推送", False) is False:
-                                continue
+                        for news in new_news:
+                            news_class = news.get("type", "公告")
+                            title = news.get("title", "无标题")
+                            url = news.get("url", "")
+                            date = news.get("date", "")
 
-                            for news in new_news:
-                                news_class = news.get("type", "公告")
-                                title = news.get("title", "无标题")
-                                url = news.get("url", "")
-                                date = news.get("date", "")
+                            message = (
+                                f"{news_class}\n"
+                                f"标题：{title}\n"
+                                f"链接：{url}\n"
+                                f"日期：{date}"
+                            )
 
-                                message = (
-                                    f"{news_class}\n"
-                                    f"标题：{title}\n"
-                                    f"链接：{url}\n"
-                                    f"日期：{date}"
-                                )
-
-                                await send_group_msg(bot, group_id=int(gid), message=message)
-                                logger.info("status_monitor 向群{}推送新闻: {}", gid, title)
-                        except Exception as e:
-                            logger.warning("status_monitor 向群{}推送新闻失败: {}", gid, e)
+                            await send_group_msg(
+                                target_bot,
+                                group_id=normalize_group_id_for_bot(target_bot, gid),
+                                message=message,
+                            )
+                            logger.info("status_monitor 向群{}推送新闻: {}", gid, title)
+                    except Exception as e:
+                        logger.warning("status_monitor 向群{}推送新闻失败: {}", gid, e)
 
             previous_news_ids = current_news_ids
             await save_id_set(previous_news_ids, "news_ids")
@@ -588,9 +708,9 @@ async def check_news():
             logger.warning("status_monitor 检查新闻出错: {}", e)
 
 
-@scheduler.scheduled_job("interval", minutes=200)
+@scheduler.scheduled_job("interval", minutes=200, max_instances=1)
 async def check_event_codes():
-    if BOT_INITIALIZED:
+    if _has_any_active_bot():
         global previous_codes_ids
         current_codes_ids = set()
 
@@ -619,16 +739,24 @@ async def check_event_codes():
             new_codes_ids = current_codes_ids - previous_codes_ids
             if new_codes_ids:
                 logger.info("status_monitor 检测到{}条新增活动码", len(new_codes_ids))
-                new_codes = [code for code in current_codes if code["ID"] in new_codes_ids]
+                active_new_codes = [
+                    code
+                    for code in current_codes
+                    if code["ID"] in new_codes_ids and code.get("status") != 0
+                ]
 
-                if get_driver().bots:
+                if active_new_codes:
+                    bots = getattr(get_driver(), "bots", None) or {}
+                    if not bots:
+                        logger.warning(
+                            "status_monitor QQ 未连接，暂缓推进活动码缓存，等待重连后补推{}条有效活动码",
+                            len(active_new_codes),
+                        )
+                        return
+
                     groups_config = await group_config_repo.load()
-                    bot = list(get_driver().bots.values())[0]
 
-                    for code in new_codes:
-                        if code["status"] == 0:
-                            continue
-
+                    for code in active_new_codes:
                         title = code.get("title", "未知活动")
                         desc = code.get("desc", "无描述")
                         created_at = code.get("created_at", "").replace("T", " ").replace("Z", "")
@@ -640,8 +768,15 @@ async def check_event_codes():
                             try:
                                 if not isinstance(config, dict) or config.get("福利推送", False) is False:
                                     continue
+                                target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
+                                if target_bot is None:
+                                    continue
 
-                                await send_group_msg(bot, group_id=int(gid), message=message)
+                                await send_group_msg(
+                                    target_bot,
+                                    group_id=normalize_group_id_for_bot(target_bot, gid),
+                                    message=message,
+                                )
                                 logger.info("status_monitor 向群{}推送活动码: {}", gid, title)
                             except Exception as e:
                                 logger.warning("status_monitor 向群{}推送活动码失败: {}", gid, e)
@@ -717,8 +852,8 @@ async def check_status():
             logger.info("status_monitor 检测到{}个服务器状态变化", len(changed_servers))
             await asyncio.sleep(5)
 
-            if get_driver().bots:
-                bot = list(get_driver().bots.values())[0]
+            bots = getattr(get_driver(), "bots", None) or {}
+            if bots:
                 groups_config = await group_config_repo.load()
                 target_groups = [
                     (gid, bound_server)
@@ -727,6 +862,7 @@ async def check_status():
                     and config.get("开服推送", True) is not False
                     and isinstance((bound_server := config.get("servers")), str)
                     and bound_server in changed_servers
+                    and select_bot_for_group(gid, bots=bots, app_config=cfg) is not None
                 ]
 
                 if target_groups:
@@ -739,6 +875,9 @@ async def check_status():
 
                     for gid, bound_server in target_groups:
                         try:
+                            target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
+                            if target_bot is None:
+                                continue
                             server_info = current_details[bound_server]
                             zone = server_info["zone"]
                             if zone.endswith("区"):
@@ -772,7 +911,11 @@ async def check_status():
                             if banben != "未知":
                                 message += f"\n最新版本：{banben}"
 
-                            await send_group_msg(bot, group_id=int(gid), message=message)
+                            await send_group_msg(
+                                target_bot,
+                                group_id=normalize_group_id_for_bot(target_bot, gid),
+                                message=message,
+                            )
                             logger.info("status_monitor 向群{}推送服务器状态变化: {}", gid, bound_server)
                             await asyncio.sleep(0.5)
                         except Exception as e:
@@ -785,29 +928,42 @@ async def check_status():
         logger.warning("status_monitor 开服检查出错: {}", e)
 
 
-@scheduler.scheduled_job("cron", hour=9, minute=0)
+@scheduler.scheduled_job("cron", hour=_DAILY_GTE_HOUR, minute=0, max_instances=1)
 async def push_daily_gte():
-    if BOT_INITIALIZED:
+    if _has_any_active_bot():
         try:
-            if not get_driver().bots:
+            bots = getattr(get_driver(), "bots", None) or {}
+            if not bots:
                 return
-            bot = list(get_driver().bots.values())[0]
             groups_config = await group_config_repo.load()
+            gte_cache: Dict[str, Optional[dict]] = {}
 
             for gid, config in groups_config.items():
                 try:
                     if not isinstance(config, dict) or config.get("日常推送", False) is False:
                         continue
+                    target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
+                    if target_bot is None:
+                        continue
 
-                    server = config.get("servers", "")
+                    raw_server = config.get("servers", "")
+                    if not isinstance(raw_server, str):
+                        continue
+                    server = raw_server.strip()
                     if not server:
                         continue
 
-                    gte_data = await get_gte_data(url=calendar_URL, server=server)
+                    if server not in gte_cache:
+                        gte_cache[server] = await get_gte_data(url=calendar_URL, server=server)
+                    gte_data = gte_cache[server]
                     if not gte_data:
                         continue
                     message = format_gte_message(gte_data)
-                    await send_group_msg(bot, group_id=int(gid), message=message)
+                    await send_group_msg(
+                        target_bot,
+                        group_id=normalize_group_id_for_bot(target_bot, gid),
+                        message=message,
+                    )
                     await asyncio.sleep(0.5)
                 except Exception as e:
                     logger.warning("status_monitor 向群{}推送日常失败: {}", gid, e)
@@ -901,7 +1057,8 @@ async def push_daily_jjc_ranking():
             await save_task
 
         # 采集可能耗时较长，发送前重新获取连接状态。
-        bot = next(iter(get_driver().bots.values()), None)
+        bots = getattr(get_driver(), "bots", None) or {}
+        bot = next(iter(bots.values()), None)
         if bot is None:
             logger.info("status_monitor 竞技排名统计流程完成，QQ 未连接，跳过群推送与管理员私聊")
             return
@@ -912,7 +1069,9 @@ async def push_daily_jjc_ranking():
         target_groups = [
             gid
             for gid, config in groups_config.items()
-            if isinstance(config, dict) and config.get("竞技排名推送", False)
+            if isinstance(config, dict)
+            and config.get("竞技排名推送", False)
+            and select_bot_for_group(gid, bots=bots, app_config=cfg) is not None
         ]
         if not target_groups:
             logger.info("status_monitor 竞技排名统计流程完成，没有开启竞技排名推送的群组")
@@ -943,10 +1102,18 @@ async def push_daily_jjc_ranking():
 
         for gid in target_groups:
             try:
-                await send_group_msg(bot,
-                    group_id=int(gid), message=MessageSegment.image(payload["image_bytes"])
-                )
-                await send_group_msg(bot, group_id=int(gid), message=summary_text)
+                target_bot = select_bot_for_group(gid, bots=bots, app_config=cfg)
+                if target_bot is None:
+                    continue
+                target_gid = normalize_group_id_for_bot(target_bot, gid)
+                if is_qq_official_bot(target_bot):
+                    img_msg = build_bot_message(target_bot, image=payload["image_bytes"])
+                elif MessageSegment is not None:
+                    img_msg = MessageSegment.image(payload["image_bytes"])
+                else:
+                    img_msg = payload["image_bytes"]
+                await send_group_msg(target_bot, group_id=target_gid, message=img_msg)
+                await send_group_msg(target_bot, group_id=target_gid, message=summary_text)
                 logger.info("status_monitor 向群{}推送每日竞技排名统计", gid)
                 await asyncio.sleep(0.5)
             except Exception as e:

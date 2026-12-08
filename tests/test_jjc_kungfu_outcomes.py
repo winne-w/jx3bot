@@ -42,6 +42,71 @@ class DirectOutcomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((outcome["status"], outcome["reason"]),
                          ("identity_changed", "identity_mismatch"))
 
+    async def test_query_token_mismatch_remains_nonpublishing_identity_failure(self):
+        self.client.query.side_effect = KungfuQueryError("query_token_mismatch")
+        before = copy.deepcopy(self.identity)
+        outcome = await self.service.query_now_outcome(self.identity)
+        self.assertEqual((outcome["status"], outcome["reason"]),
+                         ("identity_changed", "query_token_mismatch"))
+        self.assertIsNone(outcome["result"])
+        self.assertEqual(outcome["locator_before"], outcome["locator_after"])
+        self.assertEqual(self.identity, before)
+        self.roles.publish_jjc_kungfu_if_newer.assert_not_awaited()
+        self.queue.complete.assert_awaited_once()
+
+    async def test_query_token_mismatch_does_not_hide_scope_or_identity_change(self):
+        for change in ("scope", "name", "global_role_id"):
+            with self.subTest(change=change):
+                self.setUp()
+                current = [self.policy]
+                self.service.policy = lambda: current[0]
+                async def changed(*args):
+                    if change == "scope":
+                        current[0] = KungfuPolicy(make_scope("different-season", 200))
+                    else:
+                        self.identity[change] = "changed-value"
+                    raise KungfuQueryError("query_token_mismatch")
+                self.client.query.side_effect = changed
+                outcome = await self.service.query_now_outcome(copy.deepcopy(self.identity))
+                self.assertEqual(outcome["status"], "scope_changed" if change == "scope" else "identity_changed")
+                self.assertNotEqual(outcome["reason"], "query_token_mismatch")
+                self.roles.publish_jjc_kungfu_if_newer.assert_not_awaited()
+
+    async def test_query_token_mismatch_does_not_hide_expired_or_rejected_ack_lease(self):
+        for expired in (False, True):
+            with self.subTest(expired=expired):
+                self.setUp()
+                async def failed(*args):
+                    if expired:
+                        self.now = self.task["lease_expires_at"] + 1
+                    raise KungfuQueryError("query_token_mismatch")
+                self.client.query.side_effect = failed
+                self.queue.complete.return_value = False
+                outcome = await self.service.query_now_outcome(self.identity)
+                self.assertEqual(outcome["status"], "lease_lost")
+                self.assertNotEqual(outcome["reason"], "query_token_mismatch")
+                self.roles.publish_jjc_kungfu_if_newer.assert_not_awaited()
+
+    async def test_query_token_mismatch_does_not_hide_failure_ack_uncertainty(self):
+        self.client.query.side_effect = KungfuQueryError("query_token_mismatch")
+        self.queue.complete.side_effect = OSError("ack unavailable")
+        self.queue.get_by_id.return_value = None
+        self.queue.get_by_id.side_effect = None
+        outcome = await self.service.query_now_outcome(self.identity)
+        self.assertEqual(outcome["status"], "integrity_failure")
+        self.assertNotEqual(outcome["reason"], "query_token_mismatch")
+        self.roles.publish_jjc_kungfu_if_newer.assert_not_awaited()
+
+    async def test_query_token_mismatch_post_read_failure_cannot_open_local_fallback(self):
+        async def failed(*args):
+            self.roles.get_by_id.side_effect = OSError("identity read unavailable")
+            raise KungfuQueryError("query_token_mismatch")
+        self.client.query.side_effect = failed
+        outcome = await self.service.query_now_outcome(self.identity)
+        self.assertEqual(outcome["status"], "integrity_failure")
+        self.assertNotEqual(outcome["reason"], "query_token_mismatch")
+        self.roles.publish_jjc_kungfu_if_newer.assert_not_awaited()
+
     async def test_outcome_explicit_upstream_scope_mismatch_is_not_plain_failure(self):
         self.client.query.side_effect = KungfuQueryError("scope_mismatch")
         outcome = await self.service.query_now_outcome(self.identity)

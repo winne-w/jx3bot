@@ -1,6 +1,8 @@
 import copy
+import asyncio
 from contextlib import ExitStack
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -72,6 +74,37 @@ class RankingVerifiedFallbackIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.direct.query_now_outcome.return_value = {"status": "identity_changed", "reason": "identity_changed"}
         self.assertFalse((await self.lookup())["found"])
         self.local.resolve.assert_not_awaited()
+
+    async def test_verified_locator_token_difference_uses_only_read_only_local_evidence(self):
+        self.direct.query_now_outcome.return_value = {
+            "status": "identity_changed", "reason": "query_token_mismatch"}
+        self.member.update(display_identity_id=str(self.identity["_id"]), display_locator={"old": True})
+        self.links.resolve.return_value["canonical_identity_id"] = str(self.identity["_id"])
+        result = await self.lookup()
+        self.assertTrue(result["found"])
+        self.assertFalse(self.links.resolve.call_args.kwargs["allow_remote"])
+        self.assertIsNone(result["display_identity_id"])
+        self.assertNotIn("canonical_identity_id", result["ranking_identity_evidence"])
+        self.assertTrue(result["ranking_identity_evidence"]["classification_only"])
+        repo = SimpleNamespace(enqueue_ranking_member=AsyncMock())
+        self.assertFalse(await self.service._enqueue_ranking_member_for_sync(
+            member=result, repo=repo, batch_id="fixture", queue_sync_until_time=int(NOW)))
+        repo.enqueue_ranking_member.assert_not_awaited()
+
+    async def test_general_identity_mismatch_still_stops_before_local_evidence(self):
+        self.direct.query_now_outcome.return_value = {
+            "status": "identity_changed", "reason": "identity_mismatch"}
+        self.assertFalse((await self.lookup())["found"])
+        self.links.resolve.assert_not_awaited()
+
+    async def test_historical_zone_proof_never_keeps_canonical_write_authority(self):
+        self.links.resolve.return_value.update(classification_only=True,
+            canonical_identity_id=str(self.identity["_id"]))
+        self.member["display_identity_id"] = str(self.identity["_id"])
+        result = await self.lookup()
+        self.assertTrue(result["found"])
+        self.assertIsNone(result["display_identity_id"])
+        self.assertNotIn("canonical_identity_id", result["ranking_identity_evidence"])
 
     async def test_live_success_does_not_get_overwritten_by_history(self):
         self.direct.query_now_outcome.return_value = {"status": "success", "result": {
@@ -225,6 +258,62 @@ class RankingVerifiedFallbackIntegrationTests(unittest.IsolatedAsyncioTestCase):
         result = await self.lookup()
         self.assertFalse(result["found"])
         self.assertEqual(result["kungfu_unknown_reason"], "identity_changed")
+
+    async def test_observation_updates_during_real_local_vote_keep_historical_result(self):
+        observed = datetime(2030, 1, 1, tzinfo=timezone.utc)
+        self.identity.update(global_role_id_refresh_source="indicator_replay_verified",
+                             global_role_id_refreshed_at=observed, role_info_source="indicator")
+        history = self.real_local_history()
+        observation = copy.deepcopy(history.read_recent_wins.return_value)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def blocked(*args):
+            entered.set()
+            await release.wait()
+            return observation
+        history.read_recent_wins.side_effect = blocked
+        with patch("src.services.jx3.jjc_ranking.time.time", return_value=NOW):
+            pending = asyncio.create_task(self.lookup())
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                self.identity.update(updated_at=observed + timedelta(seconds=1),
+                    profile_observed_at=NOW, role_info_updated_at=NOW,
+                    role_info_observed_match_time=int(NOW),
+                    global_role_id_refreshed_at=observed + timedelta(seconds=1))
+            finally:
+                release.set()
+            result = await asyncio.wait_for(pending, 2)
+        self.assertTrue(result["found"])
+        self.assertEqual(result["kungfu_freshness"], "local_history")
+        self.assertEqual(result["kungfu_history_evidence"]["winning_count"], 3)
+        self.assertTrue(result["ranking_identity_evidence"]["read_only"])
+        self.assertIsNone(result["kungfu_verified_at"])
+        self.assertIsNone(result["kungfu_publish_version"])
+        history.read_recent_wins.assert_awaited_once_with("456", SCOPE, NOW)
+        self.direct.query_now_outcome.assert_awaited_once()
+
+    async def test_identity_read_error_after_local_vote_is_not_identity_changed(self):
+        history = self.real_local_history()
+        observation = copy.deepcopy(history.read_recent_wins.return_value)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def blocked(*args):
+            entered.set()
+            await release.wait()
+            return observation
+        history.read_recent_wins.side_effect = blocked
+        pending = asyncio.create_task(self.lookup())
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            self.identities.get_by_id.side_effect = OSError("fixture identity read unavailable")
+        finally:
+            release.set()
+        result = await asyncio.wait_for(pending, 2)
+        self.assertFalse(result["found"])
+        self.assertEqual(result["kungfu_freshness"], "unknown")
+        self.assertEqual(result["kungfu_unknown_reason"], "identity_read_failed")
+        self.assertNotEqual(result["kungfu_unknown_reason"], "identity_changed")
+        history.read_recent_wins.assert_awaited_once()
+        self.links.resolve.assert_awaited_once()
+        self.direct.query_now_outcome.assert_awaited_once()
 
     def ranking(self, **metadata):
         return {"cache_time": NOW, "data": [{"personInfo": {

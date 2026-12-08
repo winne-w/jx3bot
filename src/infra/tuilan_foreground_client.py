@@ -15,16 +15,22 @@ from src.utils.jjc_query_observability import observed_query_stage, query_outbou
 
 FOREGROUND_ENDPOINTS = frozenset(("role_indicator", "match_history", "arena_time_tag",
                                   "arena_ranking", "match_detail", "match_replay"))
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 5.0
+DEFAULT_KEEPALIVE_EXPIRY_SECONDS = 60.0
 
 
 class TuilanForegroundClient:
     def __init__(self, *, endpoint_urls: Dict[str, str], signer: Optional[Callable] = None,
-                 client_factory: Optional[Callable] = None) -> None:
+                 client_factory: Optional[Callable] = None,
+                 connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+                 keepalive_expiry: float = DEFAULT_KEEPALIVE_EXPIRY_SECONDS) -> None:
         if not set(endpoint_urls).issubset(FOREGROUND_ENDPOINTS):
             raise ValueError("unsupported_foreground_endpoint")
         self.endpoint_urls = dict(endpoint_urls)
         self.signer = signer or build_tuilan_request
         self.client_factory = client_factory
+        self.connect_timeout = max(0.0, float(connect_timeout))
+        self.keepalive_expiry = max(0.0, float(keepalive_expiry))
         self._clients = WeakKeyDictionary()
         self._closed_loops = WeakSet()
         self._close_failed_loops = WeakSet()
@@ -39,7 +45,11 @@ class TuilanForegroundClient:
         if client is None:
             client = self.client_factory() if self.client_factory else httpx.AsyncClient(
                 verify=False, follow_redirects=False,
-                limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
+                limits=httpx.Limits(
+                    max_connections=4,
+                    max_keepalive_connections=4,
+                    keepalive_expiry=self.keepalive_expiry,
+                ),
             )
             self._clients[loop] = client
         return client
@@ -68,7 +78,7 @@ class TuilanForegroundClient:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise asyncio.TimeoutError()
-            timeout = httpx.Timeout(left, connect=min(2.0, left))
+            timeout = httpx.Timeout(left, connect=min(self.connect_timeout, left))
             # Response ownership includes the whole body; trickle reads cannot
             # extend the outer absolute deadline. No physical retry loop exists.
             request = client.build_request('POST', self.endpoint_urls[endpoint], headers=headers,

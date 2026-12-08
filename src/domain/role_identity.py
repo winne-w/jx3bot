@@ -1,6 +1,7 @@
 """Pure domain rules for JX3 role identity keys, replay matching, and guards."""
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -19,6 +20,34 @@ def has_verified_query_ids(existing: Dict[str, Any]) -> bool:
         existing.get("global_role_id_refresh_source") == STRICT_QUERY_ID_REFRESH_SOURCE
         and isinstance(existing.get("global_role_id_refreshed_at"), datetime)
     )
+
+
+def same_identity_value(value: Any, expected: Any) -> bool:
+    """Strict value equality, accepting BSON integer subclasses but never bools."""
+    if isinstance(expected, dict):
+        return (isinstance(value, dict) and value.keys() == expected.keys()
+                and all(same_identity_value(value[key], item) for key, item in expected.items()))
+    if isinstance(expected, (list, tuple)):
+        return (type(value) is type(expected) and len(value) == len(expected)
+                and all(same_identity_value(left, right) for left, right in zip(value, expected)))
+    if isinstance(expected, int) and not isinstance(expected, bool):
+        return isinstance(value, int) and not isinstance(value, bool) and value == expected
+    return type(value) is type(expected) and value == expected
+
+
+def ranking_identity_binding(identity: Dict[str, Any]) -> Dict[str, Any]:
+    """Freeze identity semantics and existing protection state, not observation time."""
+    fields = ("_id", "identity_key", "server", "name", "zone", "game_role_id", "role_id",
+              "global_id", "global_role_id", "role_info_source", "global_role_id_refresh_source")
+    binding = {key: deepcopy(identity[key]) for key in fields if key in identity}
+    binding["query_ids_verified"] = has_verified_query_ids(identity)
+    return binding
+
+
+def same_ranking_identity(current: Any, expected: Any) -> bool:
+    """Compare two raw identity documents using the ranking-only semantic binding."""
+    return (isinstance(current, dict) and isinstance(expected, dict)
+            and same_identity_value(ranking_identity_binding(current), ranking_identity_binding(expected)))
 
 
 PROFILE_GUARDED_FIELDS = (
@@ -609,6 +638,9 @@ __all__ = [
     "normalize_text",
     "observed_match_time_from_doc",
     "parse_indicator_identity",
+    "ranking_identity_binding",
+    "same_identity_value",
+    "same_ranking_identity",
     "should_overwrite_profile_fields",
     "split_replay_role_name",
     "validate_query_id_evidence",

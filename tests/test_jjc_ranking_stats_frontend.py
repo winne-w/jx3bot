@@ -126,6 +126,81 @@ console.log(JSON.stringify({mapped, legacy, exported, otherSnapshot}));
         self.assertIn("const overlayPercent = overlayEnabled ? legendaryPercent : 0;", content)
         self.assertIn("const overlayEnabled = showLegendaryOverlay;", content)
 
+    def test_zero_count_kungfus_are_appended_and_rendered_for_distribution_and_export(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node is required to verify frontend zero-count kungfu rendering")
+        from src.services.jx3.jjc_kungfu_meta import get_jjc_ranking_kungfu_meta
+
+        content = Path("public/jjc-ranking-stats.html").read_text(encoding="utf-8")
+        index_content = Path("public/index.html").read_text(encoding="utf-8")
+        self.assertEqual(content, index_content)
+        self.assertIn('const KUNGFU_CATALOG_API = "/jx3bot/api/jjc/kungfu-catalog";', content)
+        self.assertIn("const kungfuIconIdByName = {};", content)
+        self.assertIn("const laneKungfuCatalog = { healer: [], dps: [] };", content)
+
+        catalog_snippet = (
+            "const kungfuIconIdByName = {};"
+            + content.split("const kungfuIconIdByName = {};", 1)[1].split("const subtitle =", 1)[0]
+        )
+        helpers_snippet = (
+            "function renderList("
+            + content.split("function renderList(", 1)[1].split("function buildFilteredLane(", 1)[0]
+        )
+        catalog_json = json.dumps(get_jjc_ranking_kungfu_meta(), ensure_ascii=False)
+        source = (
+            f"""
+const window = {{ currentSeasonLabel: "测试赛季" }};
+let showLegendaryOverlay = false;
+function escapeHtml(value) {{ return String(value ?? ""); }}
+function getOuterTabLabel(tab) {{ return tab === "purple" ? "推栏排名-紫武" : "推栏排名"; }}
+const serverCatalog = {catalog_json};
+"""
+            + catalog_snippet
+            + helpers_snippet
+            + """
+applyKungfuCatalog(serverCatalog);
+const healerCompleted = completeLaneKungfuList("healer", [["离经易道", 8]]);
+const dpsCompleted = completeLaneKungfuList("dps", [["山居剑意", 12], ["问水诀", 1]]);
+const allCard = renderRangeCard("top_50", "前50", {
+    healer: { valid_count: 8, list: [["离经易道", 8]], min_score: 2500 },
+    dps: { valid_count: 12, list: [["山居剑意", 12]], min_score: 2500 },
+}, "all");
+const incompletePurpleCard = renderRangeCard("top_50", "前50", {
+    healer: { valid_count: 0, list: [], equipment_incomplete: true, min_score: 2500 },
+    dps: { valid_count: 0, list: [], equipment_incomplete: true, min_score: 2500 },
+}, "purple");
+console.log(JSON.stringify({
+    healerCompleted,
+    dpsCompleted,
+    allCard,
+    incompletePurpleCard,
+    yijinIcon: kungfuIconIdByName["易筋经"],
+    wenshuiIcon: kungfuIconIdByName["问水诀"],
+}));
+"""
+        )
+        result = subprocess.run([node, "-e", source], check=True, text=True, capture_output=True)
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(payload["yijinIcon"], "10003")
+        self.assertEqual(payload["wenshuiIcon"], "10144")
+        self.assertEqual(
+            payload["healerCompleted"],
+            [["离经易道", 8], ["云裳心经", 0], ["补天诀", 0], ["相知", 0], ["灵素", 0]],
+        )
+        self.assertEqual(payload["dpsCompleted"][0], ["山居剑意", 12])
+        self.assertEqual(payload["dpsCompleted"][1], ["问水诀", 1])
+        self.assertIn(["幽罗引", 0], payload["dpsCompleted"])
+        self.assertNotIn(["铁牢律", 0], payload["dpsCompleted"])
+        self.assertEqual(len(payload["dpsCompleted"]), 24)  # 23 standard DPS + existing 问水诀
+        self.assertIn('data-kungfu="' + "%E7%81%B5%E7%B4%A0" + '" data-count="0"', payload["allCard"])
+        self.assertIn('<div class="bar-value">0</div>', payload["allCard"])
+        self.assertIn('<div class="bar-percent">0.0%</div>', payload["allCard"])
+        self.assertIn("暂无明细", payload["allCard"])
+        self.assertIn("暂无奶妈数据", payload["incompletePurpleCard"])
+        self.assertIn("暂无DPS数据", payload["incompletePurpleCard"])
+
     def test_synced_matches_role_indicator_preserves_global_id_and_error_message(self) -> None:
         content = Path("public/jjc-synced-matches.html").read_text(encoding="utf-8")
 
