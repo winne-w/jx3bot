@@ -441,22 +441,25 @@ class JjcInspectRepo:
 
     @staticmethod
     def _pick_first_talent(talents: Any) -> Optional[dict[str, str]]:
-        """Return the lowest-level (first layer) talent as {name, icon}."""
+        """Return the first-layer talent as {name, icon}.
+
+        Upstream level is not the layer index (almost every talent is "1" and
+        special ones are "0"), so rely on the stored slot order: the first talent
+        with an icon, skipping level-0 special entries unless nothing else exists.
+        """
         if not isinstance(talents, list):
             return None
-        best: Optional[tuple[int, dict[str, Any]]] = None
+        fallback: Optional[dict[str, Any]] = None
         for talent in talents:
             if not isinstance(talent, dict) or not talent.get("icon"):
                 continue
-            try:
-                level = int(talent.get("level"))
-            except (TypeError, ValueError):
+            if str(talent.get("level")).strip() == "0":
+                fallback = fallback or talent
                 continue
-            if best is None or level < best[0]:
-                best = (level, talent)
-        if best is None:
-            return None
-        return {"name": str(best[1].get("name") or ""), "icon": str(best[1].get("icon"))}
+            return {"name": str(talent.get("name") or ""), "icon": str(talent.get("icon"))}
+        if fallback is not None:
+            return {"name": str(fallback.get("name") or ""), "icon": str(fallback.get("icon"))}
+        return None
 
     async def attach_first_talents(self, summaries: list[dict[str, Any]]) -> None:
         """Best-effort: add ``first_talent`` {name, icon} to each summary player in place.
