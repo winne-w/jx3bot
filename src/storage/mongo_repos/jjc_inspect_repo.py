@@ -439,7 +439,94 @@ class JjcInspectRepo:
                         player["talents"] = []
         return True
 
+    @staticmethod
+    def _pick_first_talent(talents: Any) -> Optional[dict[str, str]]:
+        """Return the lowest-level (first layer) talent as {name, icon}."""
+        if not isinstance(talents, list):
+            return None
+        best: Optional[tuple[int, dict[str, Any]]] = None
+        for talent in talents:
+            if not isinstance(talent, dict) or not talent.get("icon"):
+                continue
+            try:
+                level = int(talent.get("level"))
+            except (TypeError, ValueError):
+                continue
+            if best is None or level < best[0]:
+                best = (level, talent)
+        if best is None:
+            return None
+        return {"name": str(best[1].get("name") or ""), "icon": str(best[1].get("icon"))}
+
+    async def attach_first_talents(self, summaries: list[dict[str, Any]]) -> None:
+        """Best-effort: add ``first_talent`` {name, icon} to each summary player in place.
+
+        ``summaries`` use the shape ``{match_id, team1: {players: [...]}, team2: ...}``.
+        Players are matched by role_name within the match. Never raises.
+        """
+        try:
+            match_ids = sorted({
+                mid for mid in (self._coerce_int(s.get("match_id")) for s in summaries if isinstance(s, dict))
+                if mid is not None
+            })
+            if not match_ids:
+                return
+            db = self.db if self.db is not None else _get_db()
+            projection = {"_id": 0, "match_id": 1}
+            for team_key in ("team1", "team2"):
+                for field_name in ("role_name", "talent_snapshot_hash", "talents"):
+                    projection[f"data.detail.{team_key}.players_info.{field_name}"] = 1
+            docs = await db.jjc_match_detail.find({"match_id": {"$in": match_ids}}, projection).to_list(length=None)
+
+            raw_by_match: dict[int, dict[str, Any]] = {}
+            hashes: set[str] = set()
+            for doc in docs:
+                mid = self._coerce_int(doc.get("match_id"))
+                detail = ((doc.get("data") or {}).get("detail")) if isinstance(doc.get("data"), dict) else None
+                if mid is None or not isinstance(detail, dict):
+                    continue
+                players: dict[str, Any] = {}
+                for team_key in ("team1", "team2"):
+                    team = detail.get(team_key)
+                    for player in (team.get("players_info") or []) if isinstance(team, dict) else []:
+                        if not isinstance(player, dict) or not player.get("role_name"):
+                            continue
+                        h = player.get("talent_snapshot_hash")
+                        if isinstance(h, str) and h:
+                            hashes.add(h)
+                            players[player["role_name"]] = ("hash", h)
+                        elif player.get("talents"):
+                            players[player["role_name"]] = ("inline", player["talents"])
+                raw_by_match[mid] = players
+
+            snapshots = await self.snapshot_repo.load_talent_snapshots(list(hashes)) if hashes else {}
+            for summary in summaries:
+                if not isinstance(summary, dict):
+                    continue
+                players_raw = raw_by_match.get(self._coerce_int(summary.get("match_id")) or -1) or {}
+                for team_key in ("team1", "team2"):
+                    team = summary.get(team_key)
+                    for player in (team.get("players") or []) if isinstance(team, dict) else []:
+                        if not isinstance(player, dict):
+                            continue
+                        source = players_raw.get(player.get("role_name"))
+                        if not source:
+                            continue
+                        talents = (snapshots.get(source[1]) or {}).get("talents") if source[0] == "hash" else source[1]
+                        first = self._pick_first_talent(talents)
+                        if first:
+                            player["first_talent"] = first
+        except Exception as exc:
+            logger.warning(f"补充 JJC 首层奇穴失败: error={exc}")
+
     async def batch_load_cached_detail_summaries(self, match_ids: list) -> dict[int, dict[str, Any]]:
+        """Return summaries (with first-layer talents attached, best effort)."""
+        result = await self._batch_load_cached_detail_summaries_raw(match_ids)
+        if result:
+            await self.attach_first_talents(list(result.values()))
+        return result
+
+    async def _batch_load_cached_detail_summaries_raw(self, match_ids: list) -> dict[int, dict[str, Any]]:
         """Return a dict keyed by normalized int match_id with compact summaries.
 
         Only includes documents whose data.unavailable is not true.
@@ -901,6 +988,7 @@ class JjcInspectRepo:
         valid_items.sort(key=lambda item: item.get("match_time") or item.get("start_time") or 0, reverse=True)
         total = len(valid_items)
         items = valid_items[skip:skip + page_size]
+        await self.attach_first_talents([item["cached_detail_summary"] for item in items])
         return {
             "items": items,
             "total": total,
