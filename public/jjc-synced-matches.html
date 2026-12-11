@@ -509,6 +509,11 @@
             display: block;
         }
 
+        .match-kungfu-icon { position: relative; width: 24px; height: 24px; overflow: visible; }
+        .match-kungfu-icon > img:first-child { border-radius: 4px; }
+        .match-kungfu-icon img.first-talent-badge { position: absolute; right: -4px; bottom: -4px; width: 13px; height: 13px; border: 1px solid #fff; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.35); object-fit: cover; }
+        .match-team-icons { gap: 7px; }
+
         .match-vs {
             font-size: 0.74rem;
             font-weight: 700;
@@ -1539,6 +1544,14 @@
             }
         }
 
+        function firstTalentBadgeHtml(p) {
+            const t = p && p.first_talent;
+            if (!t || !t.icon) {
+                return "";
+            }
+            return `<img class="first-talent-badge" src="${escapeHtml(t.icon)}" alt="${escapeHtml(t.name || "")}" title="首层奇穴：${escapeHtml(t.name || "")}" loading="lazy" referrerpolicy="no-referrer">`;
+        }
+
         function renderCachedTeamIcons(cachedDetailSummary) {
             if (!cachedDetailSummary || typeof cachedDetailSummary !== "object") {
                 return "";
@@ -1552,7 +1565,7 @@
             function renderIcons(players) {
                 return players
                     .filter((p) => p && p.kungfu_id)
-                    .map((p) => `<span class="match-kungfu-icon" title="${escapeHtml(p.role_name || p.kungfu || "")}"><img src="https://img.jx3box.com/image/xf/${escapeHtml(p.kungfu_id)}.png" alt="${escapeHtml(p.kungfu || "kungfu")}"></span>`)
+                    .map((p) => `<span class="match-kungfu-icon" title="${escapeHtml(p.role_name || p.kungfu || "")}"><img src="https://img.jx3box.com/image/xf/${escapeHtml(p.kungfu_id)}.png" alt="${escapeHtml(p.kungfu || "kungfu")}">${firstTalentBadgeHtml(p)}</span>`)
                     .join("");
             }
             const team1Icons = renderIcons(team1);
