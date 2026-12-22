@@ -443,22 +443,17 @@ class JjcInspectRepo:
     def _pick_first_talent(talents: Any) -> Optional[dict[str, str]]:
         """Return the first-layer talent as {name, icon}.
 
-        Upstream level is not the layer index (almost every talent is "1" and
-        special ones are "0"), so rely on the stored slot order: the first talent
-        with an icon, skipping level-0 special entries unless nothing else exists.
+        Upstream ``level`` is neither the layer index nor a "special entry"
+        marker: level "0" shows up in any slot (e.g. 冰心诀 剑心通明 in slot 1),
+        so it must not affect selection. Rely solely on the stored slot order
+        and return the first talent that has an icon.
         """
         if not isinstance(talents, list):
             return None
-        fallback: Optional[dict[str, Any]] = None
         for talent in talents:
             if not isinstance(talent, dict) or not talent.get("icon"):
                 continue
-            if str(talent.get("level")).strip() == "0":
-                fallback = fallback or talent
-                continue
             return {"name": str(talent.get("name") or ""), "icon": str(talent.get("icon"))}
-        if fallback is not None:
-            return {"name": str(fallback.get("name") or ""), "icon": str(fallback.get("icon"))}
         return None
 
     async def attach_first_talents(self, summaries: list[dict[str, Any]]) -> None:
