@@ -9,7 +9,9 @@ except ImportError:  # pragma: no cover
     Event = Any  # type: ignore[assignment,misc]
 from nonebot.params import RegexGroup
 
-from config import TOKEN, API_URLS
+import config as cfg
+from config import API_URLS
+from src.infra.jx3api_get import get as jx3api_get
 from src.infra.qq_compat import get_group_id
 from src.renderers.jx3.image import send_image, send_text
 from src.services.jx3.command_context import (
@@ -17,7 +19,12 @@ from src.services.jx3.command_context import (
     fetch_jx3api_or_raise,
     resolve_server_and_name,
 )
-from src.services.jx3.mingpian import EMPTY_RESULT_TEXT, resolve_mingpian_image
+from src.services.jx3.mingpian import (
+    EMPTY_RESULT_TEXT,
+    fetch_tuilan_card_image,
+    resolve_mingpian_image,
+)
+from src.utils.tuilan_request import tuilan_request
 
 
 def register(mingpian_matcher: Any) -> None:
@@ -31,17 +38,33 @@ def register(mingpian_matcher: Any) -> None:
             await send_text(bot, event, exc.message, at_user=exc.at_user)
             return
 
+        async def fetch_tuilan() -> bytes | None:
+            return await fetch_tuilan_card_image(
+                server=qufu,
+                role_name=role_name,
+                aes_key=getattr(cfg, "TUILAN_CARD_AES_KEY", "") or "",
+                aes_iv=getattr(cfg, "TUILAN_CARD_AES_IV", "") or "",
+                role_meta_urls=(API_URLS.get("装备查询", ""), API_URLS.get("竞技查询", "")),
+                indicator_url=API_URLS.get("推栏角色指标", ""),
+                card_preset_url=API_URLS.get("推栏名片预设", ""),
+                jx3api_get=jx3api_get,
+                tuilan_post=tuilan_request,
+                token=getattr(cfg, "TOKEN", None),
+                ticket=getattr(cfg, "TICKET", None),
+            )
+
         async def fetch_card() -> dict[str, Any] | None:
             return await fetch_jx3api_or_raise(
                 url=API_URLS["名片查询"],
                 server=qufu,
                 name=role_name,
-                token=TOKEN,
+                token=getattr(cfg, "TOKEN", None),
             )
 
         img, error_text = await resolve_mingpian_image(
             server=qufu,
             role_name=role_name,
+            fetch_tuilan=fetch_tuilan,
             fetch_card=fetch_card,
             error_types=(CommandContextError,),
         )
