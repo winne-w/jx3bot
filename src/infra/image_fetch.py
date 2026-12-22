@@ -39,11 +39,19 @@ async def mp_image(url: str, name: str) -> Optional[bytes]:
         return None
 
     async with httpx.AsyncClient(headers=headers, verify=False, timeout=30.0) as client:
-        image_response = await client.get(url)
-        if image_response.status_code != 200:
-            logger.warning(f"无法下载图片，状态码：{image_response.status_code}")
-            return None
-        image_content = image_response.content
+        try:
+            image_response = await client.get(url)
+        except httpx.TransportError as exc:
+            # 容器代理与部分图片 CDN（如 static.nicemoe.cn）TLS 握手不兼容，回退为直连重试一次
+            logger.warning(f"图片经代理下载失败，改为直连重试: {type(exc).__name__} {exc}")
+            image_response = None
+    if image_response is None:
+        async with httpx.AsyncClient(headers=headers, verify=False, timeout=30.0, trust_env=False) as client:
+            image_response = await client.get(url)
+    if image_response.status_code != 200:
+        logger.warning(f"无法下载图片，状态码：{image_response.status_code}")
+        return None
+    image_content = image_response.content
 
     os.makedirs(IMAGE_CACHE_DIR, exist_ok=True)
     async with aiofiles.open(file_path, "wb") as f:

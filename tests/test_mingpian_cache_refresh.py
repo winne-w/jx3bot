@@ -143,6 +143,25 @@ class CacheFileTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(img2, b"fresh")
             client.get.assert_awaited_once()
 
+    async def test_proxy_transport_error_retries_direct(self) -> None:
+        def make_client(**kwargs):
+            client = AsyncMock()
+            if kwargs.get("trust_env") is False:
+                client.get = AsyncMock(return_value=type("Resp", (), {"status_code": 200, "content": b"direct"})())
+            else:
+                client.get = AsyncMock(side_effect=image_fetch.httpx.ConnectError("EOF"))
+            client.__aenter__ = AsyncMock(return_value=client)
+            client.__aexit__ = AsyncMock(return_value=False)
+            return client
+
+        with patch.object(image_fetch, "IMAGE_CACHE_DIR", self.dir), \
+                patch.object(image_fetch.httpx, "AsyncClient", side_effect=make_client) as factory:
+            content = await image_fetch.mp_image("https://static.example/a.png", "s-r-h")
+
+        self.assertEqual(content, b"direct")
+        self.assertEqual(factory.call_count, 2)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "s-r-h.png")))
+
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
     async def test_handler_sends_fresh_image(self) -> None:
