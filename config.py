@@ -79,6 +79,7 @@ API_URLS = {
     "竞技场战局详情": "https://m.pvp.xoyo.com/3c/mine/match/detail",
     "竞技场战局回放": "https://m.pvp.xoyo.com/3c/mine/match/replay",
     "推栏角色指标": "https://m.pvp.xoyo.com/role/indicator",
+    "推栏名片预设": "https://m.pvp.xoyo.com/badge/get-role-card-preset",
 }
 
 # 默认服务器
@@ -175,6 +176,9 @@ TUILAN_SECRET_KEY = os.getenv("TUILAN_SECRET_KEY", 'MaYoaMQ3zpWJFWtN9mqJqKpHrkdF
 TUILAN_COOKIE = os.getenv("TUILAN_COOKIE", "")
 TUILAN_DEVICE_ID = os.getenv("TUILAN_DEVICE_ID", 'lWrrIG5QpALPiSZ7txB//A==')
 TUILAN_USER_AGENT = os.getenv("TUILAN_USER_AGENT", "okhttp/3.12.2")
+# 推栏名片预设 URL 解密配置（不在代码中硬编码，通过环境变量或 runtime_config.json 配置）
+TUILAN_CARD_AES_KEY = os.getenv("TUILAN_CARD_AES_KEY", "").strip()
+TUILAN_CARD_AES_IV = os.getenv("TUILAN_CARD_AES_IV", "").strip()
 # MongoDB 连接串
 # 示例: mongodb://用户名:密码@地址:端口/数据库名?authSource=admin
 # 可通过环境变量 MONGO_URI 或 runtime_config.json 覆盖
@@ -279,6 +283,8 @@ RUNTIME_CONFIG_KEYS = {
     "STATUS_MONITOR_OFFLINE_FAIL_THRESHOLD": int,
     "STATUS_MONITOR_NAPCAT_ENABLED": int,
     "TUILAN_AUTH_ALERT_COOLDOWN_SECONDS": int,
+    "TUILAN_CARD_AES_KEY": str,
+    "TUILAN_CARD_AES_IV": str,
     "QQ_APP_ID": str,
     "QQ_APP_SECRET": str,
     "QQ_IS_SANDBOX": int,

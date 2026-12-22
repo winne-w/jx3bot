@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import os
 from typing import Any, Annotated
 
-import aiofiles
 try:
     from nonebot.adapters import Bot, Event
 except ImportError:  # pragma: no cover
@@ -11,7 +9,9 @@ except ImportError:  # pragma: no cover
     Event = Any  # type: ignore[assignment,misc]
 from nonebot.params import RegexGroup
 
-from config import TOKEN, API_URLS
+import config as cfg
+from config import API_URLS
+from src.infra.jx3api_get import get as jx3api_get
 from src.infra.qq_compat import get_group_id
 from src.renderers.jx3.image import send_image, send_text
 from src.services.jx3.command_context import (
@@ -19,8 +19,12 @@ from src.services.jx3.command_context import (
     fetch_jx3api_or_raise,
     resolve_server_and_name,
 )
-from src.services.jx3.mingpian import download_avatar_if_needed, extract_avatar_meta
-from src.utils.defget import get_image
+from src.services.jx3.mingpian import (
+    EMPTY_RESULT_TEXT,
+    fetch_tuilan_card_image,
+    resolve_mingpian_image,
+)
+from src.utils.tuilan_request import tuilan_request
 
 
 def register(mingpian_matcher: Any) -> None:
@@ -34,32 +38,40 @@ def register(mingpian_matcher: Any) -> None:
             await send_text(bot, event, exc.message, at_user=exc.at_user)
             return
 
-        mingpian_files = await get_image(qufu, role_name, free="1")
+        async def fetch_tuilan() -> bytes | None:
+            return await fetch_tuilan_card_image(
+                server=qufu,
+                role_name=role_name,
+                aes_key=getattr(cfg, "TUILAN_CARD_AES_KEY", "") or "",
+                aes_iv=getattr(cfg, "TUILAN_CARD_AES_IV", "") or "",
+                role_meta_urls=(API_URLS.get("装备查询", ""), API_URLS.get("竞技查询", "")),
+                indicator_url=API_URLS.get("推栏角色指标", ""),
+                card_preset_url=API_URLS.get("推栏名片预设", ""),
+                jx3api_get=jx3api_get,
+                tuilan_post=tuilan_request,
+                token=getattr(cfg, "TOKEN", None),
+                ticket=getattr(cfg, "TICKET", None),
+            )
 
-        if mingpian_files:
-            latest_file = mingpian_files[0]
-            try:
-                async with aiofiles.open(latest_file, "rb") as f:
-                    image_bytes = await f.read()
-                await send_image(bot, event, image_bytes, at_user=True, prefix="   查询结果")
-            except Exception as e:
-                await send_text(bot, event, f"   发送图片失败: {str(e)}", at_user=True)
-            return
-
-        try:
-            items = await fetch_jx3api_or_raise(
+        async def fetch_card() -> dict[str, Any] | None:
+            return await fetch_jx3api_or_raise(
                 url=API_URLS["名片查询"],
                 server=qufu,
                 name=role_name,
-                token=TOKEN,
+                token=getattr(cfg, "TOKEN", None),
             )
-        except CommandContextError as exc:
-            await send_text(bot, event, exc.message, at_user=True)
-            return
 
-        avatar_url, image_name = extract_avatar_meta(items, server=qufu, role_name=role_name)
-        img = await download_avatar_if_needed(avatar_url, image_name)
+        img, error_text = await resolve_mingpian_image(
+            server=qufu,
+            role_name=role_name,
+            fetch_tuilan=fetch_tuilan,
+            fetch_card=fetch_card,
+            error_types=(CommandContextError,),
+        )
         if not img:
-            await send_text(bot, event, "   查询结果为空：未获取到名片图片", at_user=True)
+            await send_text(bot, event, error_text or EMPTY_RESULT_TEXT, at_user=True)
             return
-        await send_image(bot, event, img, at_user=True, prefix="   查询结果")
+        try:
+            await send_image(bot, event, img, at_user=True, prefix="   查询结果")
+        except Exception as e:
+            await send_text(bot, event, f"   发送图片失败: {str(e)}", at_user=True)
