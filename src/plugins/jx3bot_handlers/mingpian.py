@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import os
 from typing import Any, Annotated
 
-import aiofiles
 try:
     from nonebot.adapters import Bot, Event
 except ImportError:  # pragma: no cover
@@ -19,8 +17,7 @@ from src.services.jx3.command_context import (
     fetch_jx3api_or_raise,
     resolve_server_and_name,
 )
-from src.services.jx3.mingpian import download_avatar_if_needed, extract_avatar_meta
-from src.utils.defget import get_image
+from src.services.jx3.mingpian import EMPTY_RESULT_TEXT, resolve_mingpian_image
 
 
 def register(mingpian_matcher: Any) -> None:
@@ -34,32 +31,24 @@ def register(mingpian_matcher: Any) -> None:
             await send_text(bot, event, exc.message, at_user=exc.at_user)
             return
 
-        mingpian_files = await get_image(qufu, role_name, free="1")
-
-        if mingpian_files:
-            latest_file = mingpian_files[0]
-            try:
-                async with aiofiles.open(latest_file, "rb") as f:
-                    image_bytes = await f.read()
-                await send_image(bot, event, image_bytes, at_user=True, prefix="   查询结果")
-            except Exception as e:
-                await send_text(bot, event, f"   发送图片失败: {str(e)}", at_user=True)
-            return
-
-        try:
-            items = await fetch_jx3api_or_raise(
+        async def fetch_card() -> dict[str, Any] | None:
+            return await fetch_jx3api_or_raise(
                 url=API_URLS["名片查询"],
                 server=qufu,
                 name=role_name,
                 token=TOKEN,
             )
-        except CommandContextError as exc:
-            await send_text(bot, event, exc.message, at_user=True)
-            return
 
-        avatar_url, image_name = extract_avatar_meta(items, server=qufu, role_name=role_name)
-        img = await download_avatar_if_needed(avatar_url, image_name)
+        img, error_text = await resolve_mingpian_image(
+            server=qufu,
+            role_name=role_name,
+            fetch_card=fetch_card,
+            error_types=(CommandContextError,),
+        )
         if not img:
-            await send_text(bot, event, "   查询结果为空：未获取到名片图片", at_user=True)
+            await send_text(bot, event, error_text or EMPTY_RESULT_TEXT, at_user=True)
             return
-        await send_image(bot, event, img, at_user=True, prefix="   查询结果")
+        try:
+            await send_image(bot, event, img, at_user=True, prefix="   查询结果")
+        except Exception as e:
+            await send_text(bot, event, f"   发送图片失败: {str(e)}", at_user=True)
