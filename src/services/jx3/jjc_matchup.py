@@ -49,8 +49,9 @@ class JjcMatchupFilters:
 class JjcMatchupService:
     """Validate matchup queries and delegate raw lookup data to a repository."""
 
-    def __init__(self, matchup_repo: Any, *, season_start_time: int = 0) -> None:
+    def __init__(self, matchup_repo: Any, *, season_start_time: int = 0, talent_enricher: Any = None) -> None:
         self._matchup_repo = matchup_repo
+        self._talent_enricher = talent_enricher
         self._season_start_time = season_start_time
 
     @staticmethod
@@ -312,13 +313,19 @@ class JjcMatchupService:
             has_directions,
         )
         total = statistics["match_count"]
+        built_items = [
+            self._build_item_summary(item, has_directions)
+            for item in items
+        ]
+        if self._talent_enricher is not None and built_items:
+            try:
+                await self._talent_enricher(built_items)
+            except Exception:
+                pass  # first-layer talents are decorative; never fail the search
         return {
             "normalized_filters": filters.to_dict(),
             "statistics": statistics,
-            "items": [
-                self._build_item_summary(item, has_directions)
-                for item in items
-            ],
+            "items": built_items,
             "page": filters.page,
             "page_size": filters.page_size,
             "total": total,
