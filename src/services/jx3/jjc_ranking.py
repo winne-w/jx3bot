@@ -474,30 +474,25 @@ class JjcRankingService:
             current, failure = await self._read_ranking_identity(identity, policy)
             if failure:
                 return self._ranking_guard_failure(result, failure, round_context)
-            if self._identity_is_current_locator(member, identity):
-                if allow_cache_reuse and current is not None:
-                    cached = self._ranking_cached_member(result, current, policy)
-                    if cached is not None:
-                        logger.info("Ranking kungfu cache reused: rank={} stage=before_lock", member.get("rank"))
-                        return cached
-                if skip_live_query:
-                    outcome = {"status": "cooldown", "reason": "cache_only_mode"}
-                elif round_context.get("upstream_timeout_breaker_open"):
-                    outcome = {
-                        "status": "cooldown",
-                        "reason": round_context.get("upstream_timeout_breaker_reason", "request_timeout"),
-                    }
-                else:
-                    # Pass the original identity, preserving changes during lock waiting.
-                    outcome = await self.kungfu_query_service.query_now_outcome(
-                        identity, ranking_policy=policy, allow_cache_reuse=allow_cache_reuse)
-            elif skip_live_query:
+            current_locator = self._identity_is_current_locator(member, identity)
+            if current_locator and allow_cache_reuse and current is not None:
+                cached = self._ranking_cached_member(result, current, policy)
+                if cached is not None:
+                    logger.info("Ranking kungfu cache reused: rank={} stage=before_lock", member.get("rank"))
+                    return cached
+            if skip_live_query:
                 outcome = {"status": "cooldown", "reason": "cache_only_mode"}
             elif round_context.get("upstream_timeout_breaker_open"):
+                # Only live kungfu lookups are suspended. Personal history
+                # retains its own budget and the shared auth/rate cooldown.
                 outcome = {
-                    "status": "cooldown",
+                    "status": "live_breaker_open",
                     "reason": round_context.get("upstream_timeout_breaker_reason", "request_timeout"),
                 }
+            elif current_locator:
+                # Pass the original identity, preserving changes during lock waiting.
+                outcome = await self.kungfu_query_service.query_now_outcome(
+                    identity, ranking_policy=policy, allow_cache_reuse=allow_cache_reuse)
             else:
                 outcome = await self._query_ranking_live_without_publication(member, policy)
             if not isinstance(outcome, dict):
@@ -546,7 +541,8 @@ class JjcRankingService:
             result.update(kungfu_fallback_reason=reason, kungfu_unknown_reason=reason)
             token_only = (outcome.get("status") == "identity_changed"
                           and reason == "query_token_mismatch")
-            if not token_only and outcome.get("status") not in {"upstream_failure", "no_kungfu", "cooldown"}:
+            if not token_only and outcome.get("status") not in {
+                    "upstream_failure", "no_kungfu", "cooldown", "live_breaker_open"}:
                 return result
             if self.identity_evidence_service is None or not (identity_enabled or fallback_enabled):
                 return result
@@ -656,7 +652,7 @@ class JjcRankingService:
         gate = round_context.get("personal_history_gate") or {}
         if gate.get("auth") or gate.get("rate_limited"):
             return result
-        allowed = gate.get("status") in ("upstream_failure", "no_kungfu")
+        allowed = gate.get("status") in ("upstream_failure", "no_kungfu", "live_breaker_open")
         if (gate.get("status") == "identity_changed"
                 and gate.get("reason") in ("indicator_locator_mismatch", "identity_mismatch")):
             # This exception is only for an unbound original locator. A known
