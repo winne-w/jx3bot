@@ -506,3 +506,9 @@ curl -X POST "https://qike.rickchen.cn/jx3bot/api/jjc/ranking-stats/synced-role-
 在同一有效V2快照上比较原`equipment_contract=2`读取与增加`omit_statistics=true`的读取：后者无kungfu_statistics但equipment_view/manifest相同；旧客户端及legacy保持完整。gzip经代理返回Content-Encoding。轮询先拿当前revision，再携带expected_view_revision，核验业务成功、unchanged=true、view=null和小响应；换revision必须返回完整公开视图。验证最新快照/赛季变化触发退役或重载，绑定失效及撤销仍掩码，503不会变成unchanged。页面隐藏/导出暂停，恢复继续，未变不重建DOM；导出统计与页面相同。
 
 本地测试使用原生WSL Python3.9，真实Mongo仅显式本地隔离27029随机库。主仓库与生产有独立修改时先保存目标文件哈希并生成补丁清单，不全量覆盖。发布前逐目标备份，回滚先旧前端后旧后端，再重启并等待完整启动；核对HTTP业务响应、QQ连接及4个worker，不以容器running当作完整就绪。
+
+## 竞技同步监控（2026-12-28）
+
+在受信任的本机运维工作树中用 Windows PowerShell 执行 tools/jjc-agent/Monitor.ps1 -SelfTest。-Once 会发送一次心跳。-LocalOps 启用本地托盘每 30 秒通过已配置的 WSL Ubuntu 运维入口执行固定监控命令，右键退出。此模式继承操作员权限，不分发、不配置自启。可选的 MuMu-01.lnk 与 MuMu-02.lnk 须由操作员在脚本同目录绑定到已核验的不同实例，缺失时按钮禁用。所有凭据、快捷方式均不入库。
+
+独立客户端模式需先配置受限 TLS 反向代理、JJC_HEALTH_URL（以 /api/jjc/accounts 结尾）与独立随机 JJC_HEALTH_KEY（至少 32 位 ASCII），未配置时禁止对外开放。监控按最近 120 秒计算 full 心跳，300 秒内收到 Windows 心跳视为在线。遇 403 核实权限，禁止自动切账号。检查账号状态时不要输出上游原始错误或票据。

@@ -1,0 +1,9 @@
+# 测试矩阵
+
+- 单元测试覆盖过期、拒绝、限流、代理故障、禁用、手动全局暂停、版本竞争、失败回滚与重启恢复。
+- 两个假账号并发消费同队列，断开其中一个，验证无重复写入、无水位越过、无跨账号配置污染。检查日志无敏感值。
+- API 测试未认证、越权、失效身份、重复心跳。桌面测试离线重连、映射缺失、通知去重、人工验证后无新授权仍暂停。
+- 灰度验证 QQ/API、dispatcher、Worker 心跳和前台查询。记录同负载下吞吐、等待时间、失败率、缓存命中率、回退演练结果。
+
+## 已执行
+Python 3.9.25 和 3.13.2 各运行 144 项通过。模块为 tests.test_tuilan_monitor_api、tests.test_tuilan_account_health、tests.test_jjc_sync_worker_queue、tests.test_jjc_sync_worker_runtime、tests.test_jjc_match_data_sync、tests.test_jjc_sync_cli。CLI 参数拒绝用例预期输出 argparse 错误。Windows PowerShell 5.1 -SelfTest 通过。独立的账号切换、出口和同步性能测试仍待实施。

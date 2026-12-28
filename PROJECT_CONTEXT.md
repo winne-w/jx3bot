@@ -290,3 +290,7 @@ V2 bootstrap支持显式`omit_statistics=true`省略重复统计；旧contract=2
 专用读repo使用4条/最长60秒的已验证冻结视图LRU，热读projection排除members/ranges/statistics，重新绑定当前元数据；文档身份、revision及view时间元数据参与缓存键。公开bootstrap派生结果只保留2条并在新鲜上下文核验后使用。大对象验证/复制/投影通过有界线程任务执行（每owner最多4个实际任务），取消等待不提前释放真实线程槽，关闭排空后释放Mongo。单请求deadline覆盖IO和CPU等待。动态内容TTL上限60秒，仍核实前后资格和绑定。
 
 变更与验证见`openspec/changes/jjc-ranking-payload-performance/`；本次不改变Mongo持久化schema或运行配置。
+
+## 竞技同步健康监控灰度（2026-12-28）
+
+见 openspec/changes/jjc-account-health。生产已部署独立命令 python -m scripts.jjc_health，默认仅读，--heartbeat 仅更新 tuilan_agent_health/windows。01 legacy 表示旧配置存在，不代表鉴权成功。02 unconfigured 表示未接入。全局状态与 Worker 心跳独立判读。同步仍沿用原有单账号模式。HTTPS 路由未上线。
