@@ -71,6 +71,57 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
             force_refresh=True,
         )
 
+    async def test_sk01_reused_indicator_preserves_foreground_deadline(self):
+        from datetime import timedelta
+        from tests.test_jjc_sk01_recovery import packets
+        import config
+        role, raw, history, replay = packets()
+        service = self.make_service(raw)
+        self.identity.update(role)
+        self.kungfu.resolve_role_identity = AsyncMock(return_value=self.identity)
+        service.match_history_client.get_mine_match_history.return_value = history
+        self.replay.get_match_replay.return_value = replay
+        object.__setattr__(service, "season_start_time", 100)
+        self.repo.load_sk01_replay = AsyncMock(return_value=None)
+        self.repo.replace_sk01_if_unchanged = AsyncMock(return_value=None)
+        # Simulate an indicator observed 3 seconds ago with 7 seconds left.
+        object.__setattr__(service, "foreground_timeout_seconds", 7.0)
+        with patch.object(config, "JJC_ROLE_IDENTITY_RECOVERY_ENABLED", 1), \
+                patch.object(config, "JJC_SK01_RECOVERY_ENABLED", 1), \
+                patch("src.services.jx3.jjc_ranking_inspect.datetime") as clock:
+            clock.now.return_value = datetime.now(timezone.utc) - timedelta(seconds=3)
+            start = time.monotonic()
+            await service.get_role_indicator(server="server-a", name="target", force_refresh=True)
+        deadline = self.repo.replace_sk01_if_unchanged.await_args.kwargs["deadline"]
+        self.assertAlmostEqual(deadline - start, 7, delta=0.5)
+
+    async def test_sk01_normal_request_restores_current_metrics(self):
+        from tests.test_jjc_sk01_recovery import packets, NEW
+        import config
+        role, raw, history, replay = packets()
+        service = self.make_service(raw)
+        self.identity.update(role)
+        self.kungfu.resolve_role_identity = AsyncMock(return_value=self.identity)
+        service.match_history_client.get_mine_match_history.return_value = history
+        self.replay.get_match_replay.return_value = replay
+        object.__setattr__(service, "season_start_time", 100)
+
+        async def rotate(*args, **kwargs):
+            self.identity.update(global_role_id=NEW)
+            return copy.deepcopy(self.identity)
+
+        self.repo.replace_sk01_if_unchanged = AsyncMock(side_effect=rotate)
+        self.repo.load_sk01_replay = AsyncMock(return_value=None)
+        self.cache.save_role_indicator = AsyncMock()
+        self.cache.load_role_indicator = AsyncMock(
+            side_effect=lambda *a, **kw: self.cache.save_role_indicator.call_args.args[1])
+        with patch.object(config, "JJC_ROLE_IDENTITY_RECOVERY_ENABLED", 1), \
+                patch.object(config, "JJC_SK01_RECOVERY_ENABLED", 1, create=True):
+            result = await service.get_role_indicator(server="server-a", name="target", force_refresh=True)
+        self.assertFalse(result.get("error"), result)
+        self.repo.replace_sk01_if_unchanged.assert_awaited_once()
+        self.kungfu.upsert_role_identity_from_indicator.assert_not_called()
+
     async def test_r08_current_valid_id_does_not_probe_replay_or_replace_ids(self):
         service = self.make_service(indicator_fixture())
         result = await self.query(service)

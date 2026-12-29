@@ -1,5 +1,9 @@
 # PROJECT_CONTEXT.md
 
+## 排行榜个人指标 SK01 变更恢复（2026-12-29）
+
+JJC_ROLE_IDENTITY_RECOVERY_ENABLED 与 JJC_SK01_RECOVERY_ENABLED 同时开启才允许个人指标轮换。默认关闭后一个。普通精确本地匹配与 identity_only 共享当前指标、双历史、回放、复核指标的五次总预算。只改 SK01 与观测字段，归档和事件语义见数据库设计。显式 SK01、旧标识失效、多重身份变化均不自动轮换。后台同步、近期对局、CLI 和榜单统计无新增迁移权限。运行与补记见 docs/references/runbook.md。
+
 ## 排名独立证据恢复（2026-12-01，已发布并完成24人补齐）
 
 需求与验收见 `openspec/changes/archive/2026-12-01-jjc-ranking-evidence-recovery/`。完整定位一致但SK01不同产生专用失败，仍拒绝实时发布，仅可用独立本地证明恢复本轮心法；真实身份/scope/租约/发布完整性失败继续停止。当前大区完整见证和全部候选唯一G可与同G历史大区记录并存，新例外classification_only不得获得canonical/显示绑定或队列写权。原榜缺账号的个人心法仅在双SK一致、双读和最新在窗对局区服分数匹配时可用，武器service/repo零读取拒绝、reader强制未知且无队友，旧账号齐全路径兼容。
