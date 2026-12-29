@@ -3,8 +3,8 @@
 两个有效账号从共用四个槽位扩至八个，后续按有效账号数量自动调整。
 ## Progress
 - [x] 需求与方案已确认，基线 63bac5f
-- [ ] 先测后实现与回归
-- [ ] 审查上线、等长测速和归档
+- [x] 先测后实现与回归
+- [x] 审查上线、等长测速和归档
 ## Context and Orientation
 jjc_sync_worker_runtime 管理生命周期，jjc_account_runtime 按版本验证请求，jjc_match_data_sync 维护租约。保留原总开关及旧模式。
 ## Plan of Work
@@ -18,4 +18,4 @@ jjc_sync_worker_runtime 管理生命周期，jjc_account_runtime 按版本验证
 ## Surprises & Discoveries
 现有请求数在角色结束汇总，不作为即时速度。
 ## Outcomes & Retrospective
-待生产验证。
+生产已验证主备及双出口，两个容器共八槽。测速见 05-acceptance.md。

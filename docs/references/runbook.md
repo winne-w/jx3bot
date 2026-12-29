@@ -558,6 +558,14 @@ ticket=<新凭据>
 
 字段名不区分大小写，不能留空、重复或添加未知字段。四个值仅支持可打印 ASCII，可包含等号和内部空格。内容相同保持原版本，变更后撤销旧验证。若提示状态冲突，重新查看后再提交。旧文件绑定需要转为加密配置后才能独立验证。现有密文无法读取时先排查密钥。
 
-独立模式下，01 从当前配置一次性加密迁移，之后 /修改配置 TICKET 只修改全局票据。Bot 四个同步槽位按已验证且启用的账号顺序取模分配，共用原队列和全局暂停。超过四个账号时只有前四个获得槽位。外部 CLI 不参与分配。明确过期会暂停对应账号，此时直接私聊更新该账号的新 Ticket，验证成功后自动恢复。手动禁用会取消自动恢复，随后需检查并启用。拒绝访问、限流或不明确的鉴权异常触发全局保护，排查后人工恢复。异常通知按账号、版本和类型去重，发送失败可用查看命令查询。
+独立模式下，01 从当前配置一次性加密迁移，之后 /修改配置 TICKET 只修改全局票据。当前采用下文的外置账号容器，共用原队列和全局暂停。外部 CLI 不参与分配。明确过期会暂停对应账号，此时直接私聊更新该账号的新 Ticket，验证成功后自动恢复。手动禁用会取消自动恢复，随后需检查并启用。拒绝访问、限流或不明确的鉴权异常触发全局保护，排查后人工恢复。异常通知按账号、版本和类型去重，发送失败可用查看命令查询。
+
+### 外置账号容器
+
+管理员按新增、私聊配置、检查、启用顺序操作。清单有密文时部署层自动准备容器。首次配置后建议等一个调度周期再检查。验证任务只传编号、版本、随机请求标识及状态，等待上限约 50 秒。启用后每账号四个 bot:pool:编号:槽号。禁用后停止新领取，保留容器等待下次验证。JJC_SYNC_WORKER_COUNT 正数开启外置服务，设为 0 后由定时任务停止，紧急暂停先用原全局暂停命令并排空任务。
+
+生产目录 /mnt/sata6-1/jx3bot。deploy/jjc/jjc-pools.service 和 timer 安装到 /etc/systemd/system，执行 systemctl daemon-reload 和 systemctl enable --now jjc-pools.timer。每轮结束后约 10 秒再次核对。依赖本机 jx3bot 镜像、jx3bot_default 网络和宿主机 Mihomo。首次准备 root 私有目录 /var/lib/jjc-pools（0700），用 docker cp jx3bot:/usr/local/lib/python3.9/site-packages /var/lib/jjc-pools/packages 复制已安装的依赖，目标目录必须不存在。升级镜像时一并核验 Python 版本和依赖。生成的账号配置含订阅秘密，禁止提交或打印。各账号独占两个节点名，首次从订阅中选用健康的 Shadowsocks 节点。宿主机订阅 DNS 通过 /usr/local/sbin/clash-node-dns.py 和本机 1053 解析。主备健康检查间隔 120 秒。节点不足检查 systemctl status jjc-pools.service，补足后等待下一轮。节点不同不保证公网 IP 永久不同。
+
+上线时备份旧文件并暂停、排空队列，先预置服务，创建 .jjc-external 标记后重启 Bot，确认 Mongo 和 QQ 正常，再按清单 revision 条件设置 external=true 并递增 revision。确认每账号四个 Worker 后解除发布暂停。回滚先暂停排空，停用 timer，等待 service 退出，使用 docker compose -p jjc-pools -f /var/lib/jjc-pools/compose.json down 停止账号容器。按当前 revision 条件撤销 external 并递增版本，移出 .jjc-external，恢复校验过的旧文件并重启 Bot，确认旧消费者恢复后仅解除本次暂停。保留密文、密钥及配置。
 
 首次保存自动创建 /app/.jjc-private/master.key，目录 0700、文件 0600。密钥应与 MongoDB 分开安全备份，排除在发布包外。迁移时恢复同一密钥和属主权限，已有密文时切勿删除或重建密钥。排障只检查权限、版本和状态，禁止输出正文、密钥和数据库记录。回退前关闭配置消息入口并通知管理员停止发送，旧版可能记录原文。保留密钥和密文，恢复保护后再开放。升级适配器后重新运行 tests/jjc_private_admin_smoke.py。

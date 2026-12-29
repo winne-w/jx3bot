@@ -1,5 +1,9 @@
 # PROJECT_CONTEXT.md
 
+## 独立账号部署（2026-12-29，替代共享四槽）
+
+清单 revision 6 开启 external。Bot 根目录 .jjc-external 控制内嵌消费关闭，继续管理、派发与通知。scripts/jjc_pool.py 按账号执行验证和同步，01、02 各四个 Worker。deploy/jjc 负责容器、定时核对、独立网络和备用切换。部署与恢复见 docs/references/runbook.md。旧运行记录只说明当时状态。
+
 ## 竞技账号独立运行（2026-12-29）
 
 7dd9b2a 已部署。01 已从 Bot 全局 TICKET 一次性加密迁移，02 保留原密文，两个账号版本 1 均已通过受保护历史接口检查并启用。清单 revision 5。四个 Bot Worker 在角色边界重新分配，按版本校验每次请求。外部 CLI 仍走全局入口。仅明确过期后更换票据且验证成功才自动恢复，手动禁用优先。告警走 status_monitor 管理员私聊，实际送达取决于 QQ。操作见 docs/references/runbook.md。
