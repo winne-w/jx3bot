@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>JJC 数据中心 · 心法排名统计</title>
     <style>
         :root {
@@ -1620,6 +1620,7 @@
     </style>
     <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
     <link rel="stylesheet" href="jjc-site.css">
+    <link rel="stylesheet" href="jjc-mobile.css">
 </head>
 <body>
     <div class="page">
@@ -4174,13 +4175,16 @@
             window.open(buildSyncedMatchesRoleUrl(server, name), "_blank", "noopener");
         }
 
-        function renderMatchDetailModal(payload, focusPlayer) {
+        function renderMatchDetailModal(payload, focusPlayer, target) {
+            const title = target?.title || matchModalTitle;
+            const subtitle = target?.subtitle || matchModalSubtitle;
+            const body = target?.body || matchModalBody;
             if (payload.unavailable) {
-                matchModalTitle.textContent = "对局详情";
-                matchModalSubtitle.textContent = payload.cache?.cached_at
+                title.textContent = "对局详情";
+                subtitle.textContent = payload.cache?.cached_at
                     ? `对局详情数据：缓存于 ${formatTime(payload.cache.cached_at)}`
                     : "对局详情数据：实时获取";
-                matchModalBody.innerHTML = `
+                body.innerHTML = `
                     <div class="modal-loading">
                         该对局查询不到数据
                         <div class="player-meta">match_id：${escapeHtml(payload.match_id || "-")}</div>
@@ -4191,11 +4195,11 @@
 
             const detail = payload.detail || {};
             const basicInfo = detail.basic_info || {};
-            matchModalTitle.textContent = "对局详情";
-            matchModalSubtitle.textContent = payload.cache?.cached_at
+            title.textContent = "对局详情";
+            subtitle.textContent = payload.cache?.cached_at
                 ? `对局详情数据：缓存于 ${formatTime(payload.cache.cached_at)}`
                 : "对局详情数据：实时获取";
-            matchModalBody.innerHTML = `
+            body.innerHTML = `
                 <div class="detail-summary-grid">
                     <div class="detail-summary-card"><strong>${escapeHtml(formatMapName(basicInfo.map))}</strong><span class="player-meta">地图</span></div>
                     <div class="detail-summary-card"><strong>${formatGrade(basicInfo.grade)}</strong><span class="player-meta">分段</span></div>
@@ -4218,7 +4222,7 @@
 
         function isCurrentRoleView(view) {
             return Boolean(view && currentRoleInspect === view && !view.controller.signal.aborted
-                && roleModal.classList.contains("show"));
+                && (view.mobile || roleModal.classList.contains("show")));
         }
 
         function roleQueryFailureMessage(error) {
@@ -4335,6 +4339,7 @@
             const cacheKey = JSON.stringify([server, name, ...["global_id", "global_role_id", "game_role_id", "role_id", "zone"].map(key => hints[key] || "")]);
             const view = {server, name, identityHints: hints, cacheKey, controller: new AbortController()};
             currentRoleInspect = view;
+            view.mobile = window.jjcMobile?.role(roleModal);
             openModal(roleModal);
             roleModalTitle.textContent = `${name}·${server}`;
             roleModalSubtitle.textContent = "";
@@ -4358,6 +4363,13 @@
             } catch (error) {
                 if (!isCurrentRoleView(view)) return;
                 roleModalBody.innerHTML = `<div class='modal-loading error'>加载角色近期战绩失败：${escapeHtml(roleQueryFailureMessage(error))}</div>`;
+                if (view.mobile) {
+                    const retry = document.createElement("button");
+                    retry.className = "mobile-action";
+                    retry.textContent = "重新加载";
+                    retry.onclick = () => loadRoleRecent(server, name, hints);
+                    roleModalBody.append(retry);
+                }
             }
         }
 
@@ -4387,6 +4399,7 @@
             if (!matchId) {
                 return;
             }
+            if (window.jjcMobile?.match(matchId, focusPlayer)) return;
             openModal(matchModal);
             matchModalTitle.textContent = "对局详情";
             matchModalSubtitle.textContent = "";
@@ -4994,5 +5007,6 @@
             setInnerView(button.dataset.view || "distribution");
         });
     </script>
+    <script src="jjc-mobile.js"></script>
 </body>
 </html>
