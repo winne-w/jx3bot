@@ -1,5 +1,7 @@
 """Versioned JJC account sessions. No raw upstream failures leave this module."""
 import asyncio
+import re
+import uuid
 import time
 from urllib.parse import urlsplit
 
@@ -135,6 +137,47 @@ def record_failure(db, doc, key, status):
                       "pending." + key: {"version": version, "status": status}}})
 
 
+def slots(key):
+    if not re.fullmatch("[0-9]{2,32}", key):
+        raise ValueError("invalid account")
+    return [f"bot:pool:{key}:{i}" for i in range(4)]
+
+
+def remote_probe(db, key, version):
+    nonce = uuid.uuid4().hex
+    jobs = db.jjc_account_checks
+    jobs.replace_one({"_id": key}, {"_id": key, "nonce": nonce, "version": version,
+                     "until": time.time()+45, "state": "waiting"}, upsert=True)
+    for _ in range(100):
+        time.sleep(.5)
+        job = jobs.find_one({"_id": key, "nonce": nonce})
+        if not job:
+            return "changed"
+        if job["state"] == "done":
+            return job["result"]
+    return "network_error"
+
+
+def process_probe(db, key):
+    jobs = db.jjc_account_checks
+    job = jobs.find_one_and_update({"_id": key, "state": "waiting", "until": {"$gt": time.time()}},
+                                   {"$set": {"state": "running"}})
+    if not job:
+        return
+    doc = load_roster(db)
+    status = "changed"
+    if db.jjc_sync_state.find_one({"key": "global", "paused": True}):
+        status = "paused"
+    elif (doc and doc.get("external") and key in _settings(doc)
+          and doc.get("profiles", {}).get(key) == job["version"]):
+        try:
+            status = probe(db, open_profile(doc, key))
+        except ValueError:
+            status = "manual_required"
+    jobs.update_one({"_id": key, "nonce": job["nonce"]},
+                    {"$set": {"state": "done", "result": status}})
+
+
 def check(db, doc, key):
     if db.jjc_sync_state.find_one({"key": "global", "paused": True}):
         return LABELS["paused"]
@@ -142,9 +185,12 @@ def check(db, doc, key):
     if not version or key not in doc.get("sealed", {}):
         return "请先通过私聊保存完整配置。"
     try:
-        status = probe(db, open_profile(doc, key))
+        status = (remote_probe(db, key, version) if doc.get("external")
+                  else probe(db, open_profile(doc, key)))
     except ValueError:
         return "配置不可读，请检查密钥。"
+    if status in ("paused", "changed"):
+        return LABELS[status]
     if status != "online":
         record_failure(db, doc, key, status)
         if not _settings(doc)[key]:
@@ -221,15 +267,23 @@ async def notify(db, doc):
 async def dispatch(tick, *, mode, worker_id):
     db = await asyncio.to_thread(database)
     doc = await asyncio.to_thread(load_roster, db)
-    if not doc:
+    owned = worker_id.startswith("bot:pool:")
+    if not doc or owned != bool(doc.get("external")):
+        if owned:
+            raise asyncio.CancelledError()
         return {"idle": True}
+    if owned:
+        key = worker_id.split(":")[2]
+        if not doc.get("independent") or key not in eligible(doc) or worker_id not in slots(key):
+            raise asyncio.CancelledError()
     if not doc.get("independent"):
         return await tick(mode=mode, worker_id=worker_id)
-    await notify(db, doc)
-    keys = eligible(doc)
-    if not keys:
-        return {"idle": True}
-    key = keys[int(worker_id.rsplit(":", 1)[1]) % len(keys)]
+    if not owned:
+        await notify(db, doc)
+        keys = eligible(doc)
+        if not keys:
+            return {"idle": True}
+        key = keys[int(worker_id.rsplit(":", 1)[1]) % len(keys)]
     try:
         session = await asyncio.to_thread(Session, db, doc, key)
     except ValueError:
