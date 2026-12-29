@@ -73,6 +73,7 @@ class RotationMongo(unittest.IsolatedAsyncioTestCase):
         role, indicator, history, replay = packets()
         role.update(_id=self.before["_id"], normalized_server=role["server"], normalized_name=role["name"])
         await self.db.role_identities.replace_one({"_id": role["_id"]}, role)
+        await self.db.jjc_match_detail.insert_one({"match_id": 3, "data": {"replay": replay}})
         calls = []
 
         class Client:
@@ -98,10 +99,10 @@ class RotationMongo(unittest.IsolatedAsyncioTestCase):
                     continue
                 self.assertFalse(result.get("error"), result)
                 self.assertEqual(calls, ["role_indicator", "match_history", "match_history",
-                                         "match_replay", "role_indicator"])
+                                         "role_indicator"])
                 cached = await service.get_role_indicator(**query)
                 self.assertFalse(cached.get("error"), cached)
-                self.assertEqual(len(calls), 5)
+                self.assertEqual(len(calls), 4)
                 self.assertEqual(cached["identity"]["global_role_id"], NEW)
         self.assertEqual(await self.db.role_identity_changes.count_documents({}), 1)
         self.assertEqual(await self.db.role_identities_history.count_documents({}), 1)

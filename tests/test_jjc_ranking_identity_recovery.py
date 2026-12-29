@@ -87,6 +87,7 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
             return copy.deepcopy(self.identity)
 
         self.repo.replace_sk01_if_unchanged = AsyncMock(side_effect=rotate)
+        self.repo.load_sk01_replay = AsyncMock(return_value=None)
         self.cache.save_role_indicator = AsyncMock()
         self.cache.load_role_indicator = AsyncMock(
             side_effect=lambda *a, **kw: self.cache.save_role_indicator.call_args.args[1])

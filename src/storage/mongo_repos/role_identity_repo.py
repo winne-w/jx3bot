@@ -872,6 +872,16 @@ class RoleIdentityRepo:
         await self._col().update_one(_snapshot_filter(existing), {"$set": set_fields})
         return await self.get_by_id(object_id)
 
+    async def load_sk01_replay(self, match_id: int) -> Optional[Dict[str, Any]]:
+        """Read original replay evidence only, never hydrated detail or derived participants."""
+        db = self.db if self.db is not None else _get_db()
+        doc = await db.jjc_match_detail.find_one({"match_id": match_id}, {
+            "_id": 0, "data.replay.code": 1, "data.replay.error": 1,
+            "data.replay.status_code": 1, "data.replay.data.match_id": 1,
+            "data.replay.data.players": 1,
+        })
+        return ((doc or {}).get("data") or {}).get("replay")
+
     async def replace_sk01_if_unchanged(
         self, expected: Dict[str, Any], *, global_role_id: str, observed_at: datetime,
         evidence_match_id: int, deadline: float = float("inf"),

@@ -182,7 +182,8 @@ async def recover_query_ids(
             target = rotation_target(snapshot, current)
             if target:
                 proof = await prove_rotation(snapshot, target, sk01_season_start, call,
-                                             history_fetcher, replay_fetcher, indicator_fetcher)
+                                             history_fetcher, replay_fetcher, indicator_fetcher,
+                                             getattr(identity_repo, "load_sk01_replay", None))
                 if not proof or time.monotonic() >= deadline:
                     sk01_outcome("unverified")
                     return outcome("unresolved", reason="sk01_unverified")

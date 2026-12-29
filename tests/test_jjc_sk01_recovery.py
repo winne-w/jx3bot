@@ -27,7 +27,7 @@ class Rotation(unittest.IsolatedAsyncioTestCase):
         second, final = copy.deepcopy(history), copy.deepcopy(indicator)
         if mutate:
             mutate(second["data"], replay["data"], final["data"]["role_info"])
-        repo = Mock()
+        repo = Mock(load_sk01_replay=AsyncMock(return_value=None))
         repo.replace_sk01_if_unchanged = AsyncMock(return_value=dict(role, global_role_id=NEW))
         indicators, histories = iter((indicator, final)), iter((history, second))
 

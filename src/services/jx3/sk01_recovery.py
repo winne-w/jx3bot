@@ -59,12 +59,16 @@ def _head(raw, season, role):
     return head
 
 
-async def prove_rotation(role, target, season, call, history, replay, indicator):
+async def prove_rotation(role, target, season, call, history, replay, indicator, local_replay):
     first = _head(await call(history, global_role_id=role["global_role_id"]), season, role)
     if not first or first != _head(await call(history, global_role_id=target), season, role):
         return None
     mid, score, _ = first[0]
-    raw = await call(replay, match_id=mid)
+    # Synced matches retain the original upstream replay. Revalidate it against
+    # both current histories. Only a miss can fall back to the live endpoint.
+    raw = await local_replay(mid) if local_replay else None
+    if raw is None:
+        raw = await call(replay, match_id=mid)
     data = raw.get("data") if _success(raw) else None
     if not isinstance(data, dict) or str(data.get("match_id")) != str(mid):
         return None
