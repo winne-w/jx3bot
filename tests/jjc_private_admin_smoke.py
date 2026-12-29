@@ -66,6 +66,10 @@ async def ingress():
                 await adapter.handle_event(bot, event(cls, uid, "reply " + form))
                 await OneBot.handle_event(bot, event(GroupMessageEvent, 123, form))
                 assert save.call_count == 1 and bot.send.await_count == 1
+                partial = "\n".join(form.splitlines()[:2])
+                await adapter.handle_event(bot, event(cls, uid, partial))
+                assert save.call_count == 2 and bot.send.await_count == 2
+                assert save.call_args.args[1] == partial.split(" ", 1)[1]
                 save.side_effect = RuntimeError(marker)
                 await adapter.handle_event(bot, event(cls, uid, form))
                 assert marker not in bot.send.await_args.args[1]

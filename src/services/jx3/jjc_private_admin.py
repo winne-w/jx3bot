@@ -18,9 +18,9 @@ ID = re.compile("[0-9]{2,32}")
 
 
 def save_message(db, text, legacy=False):
-    invalid = "格式错误，请私聊 /推栏账号配置 02 查看四行模板。"
+    invalid = "格式错误，请私聊 /推栏账号配置 02 查看模板。每个字段只填一次，值不能为空。"
     lines = text.replace("\r\n", "\n").split("\n")
-    if len(text) > 16384 or len(lines) != 5 or not ID.fullmatch(lines[0].strip()):
+    if len(text) > 16384 or not 2 <= len(lines) <= 5 or not ID.fullmatch(lines[0].strip()):
         return invalid
     key = lines[0].strip()
     fields = {}
@@ -34,7 +34,8 @@ def save_message(db, text, legacy=False):
                 or name in fields or value.startswith("<")):
             return invalid
         fields[name] = value
-    fields["user_agent"] = fields.pop("ua")
+    if "ua" in fields:
+        fields["user_agent"] = fields.pop("ua")
     if legacy and key == "01":
         return "01 使用原有配置，未修改。"
     if db is None:
@@ -47,8 +48,25 @@ def save_message(db, text, legacy=False):
     current = roster.get("profiles", {}).get(key, 0)
     version = max(current, roster.get("versions", {}).get(key, 0)) + 1
     try:
-        if key in roster.get("sealed", {}) and open_profile(roster, key) == fields:
-            return f"推栏 {key} 配置未变化，版本 {current}。"
+        previous = None
+        if key in roster.get("sealed", {}):
+            previous = open_profile(roster, key)
+        elif current:
+            try:
+                source = read_profile(key)
+            except ValueError:
+                source = None
+            if source and source.version == current:
+                previous = {name: getattr(source, name) for name in
+                            ("ticket", "deviceid", "platform", "user_agent")}
+            elif len(fields) < 4:
+                return "原配置不可用或版本不一致，请完整提交四项。"
+        elif len(fields) < 4:
+            return "首次配置请一次提交 ticket、deviceid、platform 和 ua 四项。"
+        if previous is not None:
+            fields = {**previous, **fields}
+            if previous == fields:
+                return f"推栏 {key} 配置未变化，版本 {current}。"
         blob = seal(roster, key, version, fields)
     except Exception:
         return "加密存储不可用，未修改配置。请联系运维检查密钥。"
@@ -123,7 +141,8 @@ def execute(db, action, key, legacy=False):
     if action == "配置":
         if entries[key]:
             return "请先禁用该账号再更新配置。"
-        help_text = (f"仅管理员私聊，QQ 或网关可能保留消息。请一次发送五行：\n"
+        help_text = ("仅管理员私聊，QQ 或网关可能保留消息。首次一次发送五行，"
+                     "后续只需命令行和要修改的字段，例如只保留下面前两行即可换票。\n"
                      f"/推栏账号配置 {key}\nticket=<凭据>\ndeviceid=<设备号>\n"
                      "platform=<平台>\nua=<客户端标识>")
         if key in roster.get("sealed", {}):
