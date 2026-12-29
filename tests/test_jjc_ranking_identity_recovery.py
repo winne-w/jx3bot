@@ -19,6 +19,8 @@ from tests.test_jjc_ranking_inspect import (
     FakeRoleIdentityRepo,
     WarmupJjcRankingService,
 )
+from src.services.jx3.jjc_ranking_inspect import JjcRankingInspectService
+from src.services.jx3.jjc_role_query_context import identity_binding
 from src.storage.mongo_repos.jjc_inspect_repo import JjcInspectRepo
 
 
@@ -45,7 +47,7 @@ def indicator_fixture(**role_info_overrides):
 
 
 class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
-    def make_service(self, raw):
+    def make_service(self, raw, service_type=DirectJjcRankingInspectService):
         self.identity = identity_fixture()
         self.repo = FakeRoleIdentityRepo(self.identity)
         self.repo.get_by_id = AsyncMock(side_effect=lambda _: copy.deepcopy(self.identity))
@@ -57,7 +59,7 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
         )
         self.fetch = MagicMock(return_value=raw)
         self.replay = MagicMock()
-        return DirectJjcRankingInspectService(
+        return service_type(
             ranking_service=MagicMock(), kungfu_cache_repo=self.kungfu,
             match_history_client=MagicMock(), match_detail_client=MagicMock(),
             cache_repo=self.cache, tuilan_request=MagicMock(),
@@ -183,17 +185,35 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.fetch.assert_not_called()
         self.repo.replace_query_ids_if_unchanged.assert_not_awaited()
 
+    def fresh_cache(self):
+        return {
+            **identity_binding(self.identity), "cached_at": 1800000000,
+            "indicator": {"total_matches": 999}, "raw": indicator_fixture(),
+        }
+
+    async def read_cached(self, service, record):
+        self.cache.role_indicator_cache[self.identity["identity_key"]] = record
+        with patch("time.time", return_value=1800000001):
+            return await service.get_role_indicator(server="server-a", name="target", identity_only=True)
+
     async def test_r18_fresh_cache_hit_does_not_probe(self):
         service = self.make_service(indicator_fixture())
-        self.cache.role_indicator_cache[self.identity["identity_key"]] = {
-            "indicator": {"total_matches": 12}, "raw": indicator_fixture(),
-        }
-        result = await service.get_role_indicator(
-            server="server-a", name="target", identity_only=True,
-        )
+        result = await self.read_cached(service, self.fresh_cache())
         self.assertTrue(result["cache"]["hit"])
+        self.assertEqual(result["indicator"]["total_matches"], 999)
         self.fetch.assert_not_called()
         self.replay.get_match_replay.assert_not_called()
+
+    async def test_strict_readback_mismatch_rejects_publication(self):
+        service = self.make_service(indicator_fixture())
+        async def mismatched_read(key, *, ttl_seconds, strict=False):
+            return {**self.cache.role_indicator_cache[key], "raw": {}}
+
+        self.cache.load_role_indicator = AsyncMock(side_effect=mismatched_read)
+        result = await self.query(service)
+        self.assertEqual(result["message"], "indicator_cache_write_failed")
+        self.assertTrue(self.cache.load_role_indicator.await_args.kwargs["strict"])
+        self.assertEqual(self.cache.saved_strict, [True])
 
     def prepare_recovery(self, service):
         self.identity.update(game_role_id="100", role_id="100")
@@ -266,9 +286,9 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_busy_healthy_role_can_retry_immediately_after_other_http_finishes(self):
         first_helper = PublicIndicatorIdentitySafetyTests()
-        first_service = first_helper.make_service(indicator_fixture())
-        service = self.make_service(indicator_fixture(global_role_id="SK01-other", name="other"))
-        self.identity.update(name="other", global_id="654321", global_role_id="SK01-other")
+        first_service = first_helper.make_service(indicator_fixture(), JjcRankingInspectService)
+        service = self.make_service(indicator_fixture(global_role_id="SK01-other", name="other", role_name="other"), JjcRankingInspectService)
+        self.identity.update(_id="identity-2", identity_key="global_id:654321", name="other", global_id="654321", global_role_id="SK01-other")
         self.kungfu.load_query_id_recovery_candidates = AsyncMock(return_value=[])
         first_helper.kungfu.load_query_id_recovery_candidates = AsyncMock(return_value=[])
         entered = threading.Event()
@@ -283,9 +303,9 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
             try:
                 if blocked:
                     entered.set()
-                    release.wait(2)
+                    release.wait(5)
                     return indicator_fixture()
-                return indicator_fixture(global_role_id="SK01-other", name="other")
+                return indicator_fixture(global_role_id="SK01-other", name="other", role_name="other")
             finally:
                 with guard:
                     counts["running"] -= 1
@@ -295,7 +315,7 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
         with patch("config.JJC_ROLE_IDENTITY_RECOVERY_ENABLED", 1):
             pending = asyncio.create_task(first_helper.query(first_service))
             try:
-                for _ in range(100):
+                for _ in range(1000):
                     if entered.is_set():
                         break
                     await asyncio.sleep(0.001)
@@ -304,10 +324,11 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
                 self.fetch.assert_not_called()
             finally:
                 release.set()
-            self.assertFalse((await pending).get("error"))
+                first = await pending
+            self.assertFalse(first.get("error"), first)
             retried = await service.get_role_indicator(server="server-a", name="other", identity_only=True, force_refresh=True)
         self.assertFalse(retried.get("error"), "transient global permit contention must not poison role cooldown")
-        self.assertEqual(busy.get("message"), "indicator_recovery_busy")
+        self.assertEqual(busy.get("message"), "indicator_query_busy")
         self.assertEqual(self.fetch.call_count, 1)
         self.assertEqual(counts["maximum"], 1)
 
@@ -317,13 +338,15 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.fetch.side_effect = lambda role_id, *args, **kwargs: indicator_fixture(role_id=role_id)
         save = self.cache.save_role_indicator
 
-        async def write_after_concurrent_repair(key, payload):
+        async def write_after_concurrent_repair(key, payload, *, strict=False):
             self.identity.update(game_role_id="200", role_id="200")
-            await save(key, payload)
+            await save(key, payload, strict=strict)
 
         self.cache.save_role_indicator = write_after_concurrent_repair
-        self.assertFalse((await self.query(service)).get("error"))
-        self.assertEqual(self.cache.role_indicator_cache[self.identity["identity_key"]]["game_role_id"], "100")
+        first = await self.query(service)
+        self.assertTrue(first["error"])
+        self.assertEqual(first["message"], "indicator_identity_changed")
+        self.assertEqual(self.cache.saved_strict, [True])
         result = await service.get_role_indicator(server="server-a", name="target", identity_only=True)
         self.assertFalse(result.get("error"), result)
         self.assertFalse(result["cache"]["hit"], "stale save after ID CAS must be a cache miss")
@@ -339,21 +362,25 @@ class PublicIndicatorIdentitySafetyTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(conflicting=conflicting):
                 service = self.make_service(indicator_fixture())
-                self.cache.role_indicator_cache[self.identity["identity_key"]] = dict(
-                    {"indicator": {"total_matches": 999}, "raw": indicator_fixture()}, **conflicting,
-                )
-                result = await service.get_role_indicator(server="server-a", name="target", identity_only=True)
+                control = await self.read_cached(service, self.fresh_cache())
+                self.assertTrue(control["cache"]["hit"])
+                self.assertEqual(control["indicator"]["total_matches"], 999)
+                self.fetch.assert_not_called()
+                result = await self.read_cached(service, {**self.fresh_cache(), **conflicting})
                 self.assertFalse(result.get("error"), result)
                 self.assertFalse(result["cache"]["hit"])
                 self.assertEqual(result["indicator"]["total_matches"], 12)
                 self.assertEqual(self.fetch.call_count, 1)
 
-    async def test_legacy_cache_missing_identity_fields_remains_compatible(self):
+    async def test_legacy_cache_missing_identity_fields_requires_refresh(self):
         service = self.make_service(indicator_fixture())
-        self.cache.role_indicator_cache[self.identity["identity_key"]] = {"indicator": {"total_matches": 12}}
-        result = await service.get_role_indicator(server="server-a", name="target", identity_only=True)
-        self.assertTrue(result["cache"]["hit"])
-        self.fetch.assert_not_called()
+        record = self.fresh_cache()
+        for key in identity_binding(self.identity):
+            record.pop(key)
+        result = await self.read_cached(service, record)
+        self.assertFalse(result["cache"]["hit"])
+        self.assertEqual(result["indicator"]["total_matches"], 12)
+        self.assertEqual(self.fetch.call_count, 1)
 
 
 class RecoveryPublicationConfigTests(unittest.TestCase):

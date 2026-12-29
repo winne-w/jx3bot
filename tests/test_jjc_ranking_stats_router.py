@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import builtins
 import importlib.util
 import sys
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -115,16 +117,17 @@ class _FakeInspectService:
         return self.role_indicator_result
 
 
-def _install_router_import_stubs() -> None:
+def _router_import_stubs() -> Dict[str, types.ModuleType]:
+    stubs = {}
     fastapi_mod = types.ModuleType("fastapi")
     fastapi_mod.APIRouter = _FakeRouter
     fastapi_mod.Body = lambda default=None, **kwargs: default
     fastapi_mod.Query = lambda default=..., **kwargs: default
-    sys.modules["fastapi"] = fastapi_mod
+    stubs["fastapi"] = fastapi_mod
 
     nonebot_mod = types.ModuleType("nonebot")
     nonebot_mod.logger = types.SimpleNamespace(info=lambda *args, **kwargs: None, warning=lambda *args, **kwargs: None)
-    sys.modules["nonebot"] = nonebot_mod
+    stubs["nonebot"] = nonebot_mod
 
     api_response_mod = types.ModuleType("src.api.response")
     api_response_mod.success_response = lambda data: {
@@ -137,27 +140,68 @@ def _install_router_import_stubs() -> None:
         "status_msg": message,
         "data": kwargs.get("data") or {},
     }
-    sys.modules["src.api.response"] = api_response_mod
+    stubs["src.api.response"] = api_response_mod
 
     singletons_mod = types.ModuleType("src.services.jx3.singletons")
     singletons_mod.jjc_ranking_inspect_service = _FakeInspectService()
-    sys.modules["src.services.jx3.singletons"] = singletons_mod
+    stubs["src.services.jx3.singletons"] = singletons_mod
 
     repo_mod = types.ModuleType("src.storage.mongo_repos.jjc_ranking_stats_repo")
     repo_mod.JjcRankingStatsRepo = object
     repo_mod.EquipmentSnapshotError = type("EquipmentSnapshotError", (RuntimeError,), {})
-    sys.modules["src.storage.mongo_repos.jjc_ranking_stats_repo"] = repo_mod
+    stubs["src.storage.mongo_repos.jjc_ranking_stats_repo"] = repo_mod
+
+    return stubs
 
 
-def _load_router_module() -> Any:
-    _install_router_import_stubs()
+def _load_router_module(*, live_service=None) -> Any:
+    stubs = _router_import_stubs()
+    if live_service is not None:
+        stubs["src.services.jx3.singletons"].jjc_live_refresh_service = live_service
+
+    # Limit both initial and lazy imports to this router. Other modules use
+    # normal imports and never see fake entries in sys.modules or parent packages.
+    def router_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if not level and fromlist and name in stubs:
+            return stubs[name]
+        return builtins.__import__(name, globals, locals, fromlist, level)
+
     module_path = Path(__file__).resolve().parents[1] / "src" / "api" / "routers" / "jjc_ranking_stats.py"
     spec = importlib.util.spec_from_file_location("jjc_ranking_stats_router_under_test", str(module_path))
     if spec is None or spec.loader is None:
         raise RuntimeError("failed to load jjc_ranking_stats router module")
     module = importlib.util.module_from_spec(spec)
+    module.__builtins__ = dict(vars(builtins), __import__=router_import)
     spec.loader.exec_module(module)
     return module
+
+
+class TestRouterImportIsolation(unittest.TestCase):
+    def test_import_restores_modules_on_success_and_failure(self):
+        # Transitive production imports may legitimately initialize NoneBot.
+        import nonebot
+        import src.services.jx3 as parent
+
+        key = "src.services.jx3.singletons"
+        missing = object()
+        original = sys.modules.get(key, missing)
+        attribute = vars(parent).get("singletons", missing)
+
+        def assert_restored():
+            self.assertIs(sys.modules.get("nonebot", missing), nonebot)
+            self.assertIs(vars(parent).get("singletons", missing), attribute)
+            self.assertIs(sys.modules.get(key, missing), original)
+
+        router = _load_router_module()
+        self.assertIsInstance(router.jjc_ranking_inspect_service, _FakeInspectService)
+        self.assertIsNone(router._equipment_service())
+        assert_restored()
+        stubs = _router_import_stubs()
+        del stubs[key].jjc_ranking_inspect_service
+        with patch(__name__ + "._router_import_stubs", return_value=stubs):
+            with self.assertRaisesRegex(ImportError, "jjc_ranking_inspect_service"):
+                _load_router_module()
+        assert_restored()
 
 
 class TestRankingStatsListRoutes(unittest.IsolatedAsyncioTestCase):

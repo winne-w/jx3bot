@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import time
 import unittest
 from typing import Any, Callable, Dict, List, Optional
@@ -126,6 +127,8 @@ class FakeJjcInspectRepo:
         self.saved_role_recent: list = []
         self.role_indicator_cache: Dict[str, Dict[str, Any]] = {}
         self.saved_role_indicator: list = []
+        self.saved_strict = []
+        self.indicator_reads = []
         self.loaded_role_indicator_ttls: list = []
         self.saved_match_detail: list = []
         self.synced_matches_result: Dict[str, Any] = {
@@ -159,13 +162,18 @@ class FakeJjcInspectRepo:
                 result[mid_int] = self.summaries[mid_int]
         return result
 
-    async def save_role_indicator(self, cache_key, payload):
-        self.saved_role_indicator.append((cache_key, payload))
-        self.role_indicator_cache[cache_key] = payload
+    async def save_role_indicator(self, cache_key, payload, *, strict=False):
+        self.saved_strict.append(strict)
+        self.saved_role_indicator.append((cache_key, copy.deepcopy(payload)))
+        record = copy.deepcopy(payload)
+        record.pop("person_id", None)
+        record["cache_key"] = cache_key
+        self.role_indicator_cache[cache_key] = record
 
-    async def load_role_indicator(self, cache_key, *, ttl_seconds):
+    async def load_role_indicator(self, cache_key, *, ttl_seconds=600, max_age_seconds=None, strict=False):
+        self.indicator_reads.append((cache_key, ttl_seconds, max_age_seconds, strict))
         self.loaded_role_indicator_ttls.append(ttl_seconds)
-        return self.role_indicator_cache.get(cache_key)
+        return copy.deepcopy(self.role_indicator_cache.get(cache_key))
 
     async def list_saved_local_3v3_matches_for_identity(self, **kwargs):
         self.synced_matches_calls.append(kwargs)
@@ -1138,6 +1146,42 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["identity"]["identity_hints"]["global_id"], "987654321")
         self.assertEqual(payload["identity"]["global_role_id"], "SK01-a")
 
+    def recent_cache_service(self, cache_repo):
+        identity = {
+            "_id": "local", "identity_key": "global:SK01-local", "server": "梦江南",
+            "name": "示例角色", "global_role_id": "SK01-local", "zone": "电信区",
+            "game_role_id": "30284767", "role_id": "30284767",
+        }
+        repo = FakeRoleIdentityRepo(identity)
+        repo.get_by_id = AsyncMock(return_value=identity.copy())
+        kungfu = MagicMock()
+        kungfu.resolve_role_identity = AsyncMock(return_value=identity.copy())
+        data = cache_repo.load_role_recent_result["data"]
+        data.update(identity=identity.copy(), current_season="S1", season_start_time=1777000000)
+        for match in data["recent_matches"]:
+            match["match_time"] = 1777999000
+        return DirectJjcRankingInspectService(
+            ranking_service=MagicMock(), kungfu_cache_repo=kungfu,
+            match_history_client=FakeMatchHistoryClient([]), match_detail_client=MagicMock(),
+            cache_repo=cache_repo, tuilan_request=MagicMock(), role_indicator_fetcher=MagicMock(),
+            kungfu_pinyin_to_chinese={}, role_identity_repo=repo,
+            current_season="S1", season_start_time=1777000000,
+        )
+
+    async def test_recent_cache_rejects_other_identity_or_season(self):
+        for field in ("global_role_id", "current_season"):
+            with self.subTest(field=field):
+                cache = FakeJjcInspectRepo()
+                data = {"recent_matches": [{"match_id": 1001}]}
+                cache.load_role_recent_result = {"cached_at": 1778000000, "data": data}
+                service = self.recent_cache_service(cache)
+                target = data["identity"] if field == "global_role_id" else data
+                target[field] = "other"
+                result = await service.get_role_recent(server="梦江南", name="示例角色")
+                self.assertFalse(result["cache"]["hit"])
+                self.assertEqual(result["recent_matches"], [])
+                self.assertEqual(len(service.match_history_client.calls), 1)
+
     async def test_role_recent_cache_hit_hydrates_cached_details(self) -> None:
         cache_repo = FakeJjcInspectRepo(
             summaries={
@@ -1158,23 +1202,16 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
                 ],
             },
         }
-        service = DirectJjcRankingInspectService(
-            ranking_service=MagicMock(),
-            kungfu_cache_repo=MagicMock(),
-            match_history_client=MagicMock(),
-            match_detail_client=MagicMock(),
-            cache_repo=cache_repo,
-            tuilan_request=MagicMock(),
-            role_indicator_fetcher=MagicMock(),
-            kungfu_pinyin_to_chinese={},
-        )
+        service = self.recent_cache_service(cache_repo)
         result = await service.get_role_recent(server="梦江南", name="示例角色")
+        self.assertTrue(result["cache"]["hit"])
+        self.assertEqual(service.match_history_client.calls, [])
+        service.role_indicator_fetcher.assert_not_called()
         recent_matches = result.get("recent_matches", [])
         self.assertEqual(len(recent_matches), 2)
         self.assertIn("cached_detail_summary", recent_matches[0])
         self.assertEqual(recent_matches[0]["cached_detail_summary"]["match_id"], 1001)
         self.assertNotIn("cached_detail_summary", recent_matches[1])
-        self.assertTrue(result["cache"]["hit"])
 
     async def test_cached_match_detail_is_enriched_with_replay_global_id(self) -> None:
         cache_repo = FakeJjcInspectRepo()
@@ -1382,20 +1419,13 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
                 ],
             },
         }
-        service = DirectJjcRankingInspectService(
-            ranking_service=MagicMock(),
-            kungfu_cache_repo=MagicMock(),
-            match_history_client=MagicMock(),
-            match_detail_client=MagicMock(),
-            cache_repo=cache_repo,
-            tuilan_request=MagicMock(),
-            role_indicator_fetcher=MagicMock(),
-            kungfu_pinyin_to_chinese={},
-        )
+        service = self.recent_cache_service(cache_repo)
         result = await service.get_role_recent(server="梦江南", name="示例角色")
+        self.assertTrue(result["cache"]["hit"])
+        self.assertEqual(service.match_history_client.calls, [])
+        service.role_indicator_fetcher.assert_not_called()
         recent_matches = result.get("recent_matches", [])
         self.assertNotIn("cached_detail_summary", recent_matches[0])
-        self.assertTrue(result["cache"]["hit"])
 
     async def test_role_recent_fresh_response_does_not_save_detail_summary(self) -> None:
         cache_repo = FakeJjcInspectRepo(
@@ -1450,17 +1480,11 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
                 ],
             },
         }
-        service = DirectJjcRankingInspectService(
-            ranking_service=MagicMock(),
-            kungfu_cache_repo=MagicMock(),
-            match_history_client=MagicMock(),
-            match_detail_client=MagicMock(),
-            cache_repo=cache_repo,
-            tuilan_request=MagicMock(),
-            role_indicator_fetcher=MagicMock(),
-            kungfu_pinyin_to_chinese={},
-        )
+        service = self.recent_cache_service(cache_repo)
         result1 = await service.get_role_recent(server="梦江南", name="示例角色")
+        self.assertTrue(result1["cache"]["hit"])
+        self.assertEqual(service.match_history_client.calls, [])
+        service.role_indicator_fetcher.assert_not_called()
         recent1 = result1["recent_matches"]
         self.assertNotIn("cached_detail_summary", recent1[0])
         self.assertNotIn("cached_detail_summary", recent1[1])
@@ -1473,16 +1497,33 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
         }
 
         result2 = await service.get_role_recent(server="梦江南", name="示例角色")
+        self.assertTrue(result2["cache"]["hit"])
+        self.assertEqual(service.match_history_client.calls, [])
+        service.role_indicator_fetcher.assert_not_called()
         recent2 = result2["recent_matches"]
         self.assertIn("cached_detail_summary", recent2[0])
         self.assertEqual(recent2[0]["cached_detail_summary"]["match_id"], 1001)
         self.assertNotIn("cached_detail_summary", recent2[1])
 
+    def indicator_repos(self, server, name, zone, role_id, token, person_id=None):
+        identity = {
+            "_id": "local", "identity_key": f"global:{token}", "identity_level": "global",
+            "server": server, "name": name, "zone": zone, "game_role_id": role_id,
+            "role_id": role_id, "global_role_id": token, "person_id": person_id,
+        }
+        kungfu = MagicMock()
+        kungfu.resolve_role_identity = AsyncMock(return_value=None)
+        kungfu.upsert_role_identity_from_indicator = AsyncMock(return_value=identity.copy())
+        repo = FakeRoleIdentityRepo(None)
+        repo.get_by_id = AsyncMock(side_effect=lambda key: identity.copy() if key == identity["_id"] else None)
+        return kungfu, repo
+
     async def test_role_indicator_parses_nested_metrics_and_caches(self) -> None:
         cache_repo = FakeJjcInspectRepo()
         fetch_calls: List[Dict[str, Any]] = []
-        kungfu_cache_repo = MagicMock()
-        kungfu_cache_repo.upsert_role_identity_from_indicator = AsyncMock()
+        kungfu_cache_repo, repo = self.indicator_repos(
+            "梦江南", "示例角色", "电信区", "30284767", "16648966321772809985", "person-30284767",
+        )
 
         def fake_fetch(role_id: str, zone: str, server: str, **kwargs: Any) -> Dict[str, Any]:
             fetch_calls.append({"role_id": role_id, "zone": zone, "server": server, "kwargs": kwargs})
@@ -1501,6 +1542,8 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
         service = DirectJjcRankingInspectService(
             ranking_service=MagicMock(),
             kungfu_cache_repo=kungfu_cache_repo,
+            role_identity_repo=repo,
+            current_season="S1", season_start_time=1777000000,
             match_history_client=MagicMock(),
             match_detail_client=MagicMock(),
             cache_repo=cache_repo,
@@ -1530,6 +1573,11 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cache_repo.saved_role_indicator[0][1]["global_role_id"], "16648966321772809985")
         self.assertEqual(cache_repo.saved_role_indicator[0][1]["role_id"], "30284767")
 
+        key = cache_repo.saved_role_indicator[0][0]
+        self.assertEqual(cache_repo.indicator_reads[-1], (key, 86400, None, True))
+        self.assertNotIn("person_id", cache_repo.role_indicator_cache[key])
+        repo.get_by_id.assert_awaited_with("local")
+        kungfu_cache_repo.resolve_role_identity.return_value = kungfu_cache_repo.upsert_role_identity_from_indicator.return_value.copy()
         result2 = await service.get_role_indicator(
             server="梦江南",
             name="示例角色",
@@ -1541,6 +1589,7 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result2["cache"]["hit"], True)
         self.assertEqual(result2["cache"]["ttl_seconds"], 86400)
         self.assertEqual(cache_repo.loaded_role_indicator_ttls[-1], 86400)
+        self.assertEqual(cache_repo.indicator_reads[-1], (key, 86400, 90000, False))
         self.assertEqual(len(fetch_calls), 1)
 
         result3 = await service.get_role_indicator(
@@ -1558,8 +1607,9 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(fetch_calls), 2)
 
     async def test_resolve_identity_from_indicator_writes_person_id(self) -> None:
-        kungfu_cache_repo = MagicMock()
-        kungfu_cache_repo.upsert_role_identity_from_indicator = AsyncMock()
+        kungfu_cache_repo, repo = self.indicator_repos(
+            "梦江南", "角色A", "电信区", "rid-a", "SK01-abc", "person-a",
+        )
 
         def fake_fetch(role_id: str, zone: str, server: str, **kwargs: Any) -> Dict[str, Any]:
             return {
@@ -1574,6 +1624,7 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
         service = DirectJjcRankingInspectService(
             ranking_service=MagicMock(),
             kungfu_cache_repo=kungfu_cache_repo,
+            role_identity_repo=repo,
             match_history_client=MagicMock(),
             match_detail_client=MagicMock(),
             cache_repo=FakeJjcInspectRepo(),
@@ -1582,7 +1633,7 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
             kungfu_pinyin_to_chinese={},
         )
 
-        result = await service._resolve_identity_from_indicator(
+        request = dict(
             server="梦江南",
             name="角色A",
             game_role_id="rid-a",
@@ -1592,26 +1643,20 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
             source="test",
         )
 
-        self.assertIsNotNone(result)
-        self.assertEqual(result["person_id"], "person-a")
+        result = await service._resolve_identity_from_indicator(**request)
+        self.assertEqual(result["identity"]["person_id"], "person-a")
         kungfu_cache_repo.upsert_role_identity_from_indicator.assert_awaited_once()
         upsert_kwargs = kungfu_cache_repo.upsert_role_identity_from_indicator.await_args.kwargs
         self.assertEqual(upsert_kwargs["person_id"], "person-a")
+        kungfu_cache_repo.upsert_role_identity_from_indicator.return_value = None
+        failed = await service._resolve_identity_from_indicator(**request)
+        self.assertEqual(failed["message"], "indicator_storage_unavailable")
 
     async def test_role_indicator_saves_cache_with_upgraded_identity_key(self) -> None:
         cache_repo = FakeJjcInspectRepo()
-        kungfu_cache_repo = MagicMock()
-        kungfu_cache_repo.upsert_role_identity_from_indicator = AsyncMock(return_value={
-            "identity_key": "global:SK01-upgraded",
-            "identity_level": "global",
-            "server": "梦江南",
-            "name": "角色A",
-            "game_role_id": "rid-a",
-            "role_id": "rid-a",
-            "global_role_id": "SK01-upgraded",
-            "person_id": "person-a",
-            "zone": "电信区",
-        })
+        kungfu_cache_repo, repo = self.indicator_repos(
+            "梦江南", "角色A", "电信区", "rid-a", "SK01-upgraded", "person-a",
+        )
 
         def fake_fetch(role_id: str, zone: str, server: str, **kwargs: Any) -> Dict[str, Any]:
             return {
@@ -1629,6 +1674,7 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
         service = DirectJjcRankingInspectService(
             ranking_service=MagicMock(),
             kungfu_cache_repo=kungfu_cache_repo,
+            role_identity_repo=repo,
             match_history_client=MagicMock(),
             match_detail_client=MagicMock(),
             cache_repo=cache_repo,
@@ -1645,7 +1691,14 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
             zone="电信区",
         )
 
-        self.assertFalse(result.get("error"))
+        self.assertEqual(result["message"], "indicator_identity_conflict")
+        self.assertEqual(cache_repo.saved_role_indicator, [])
+        kungfu_cache_repo.upsert_role_identity_from_indicator.assert_not_awaited()
+
+        result = await service.get_role_indicator(
+            server="梦江南", name="角色A", game_role_id="rid-a", zone="电信区",
+        )
+        self.assertFalse(result.get("error"), result)
         self.assertEqual(result["identity"]["identity_key"], "global:SK01-upgraded")
         self.assertEqual(cache_repo.saved_role_indicator[0][0], "global:SK01-upgraded")
         self.assertEqual(cache_repo.saved_role_indicator[0][1]["global_role_id"], "SK01-upgraded")
@@ -1653,6 +1706,11 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
 
     async def test_role_indicator_accepts_3d_indicator_type(self) -> None:
         cache_repo = FakeJjcInspectRepo()
+
+        token = "SK01-IRDUAS-DYITXJ7CSE2K722ED5OIQGIZ5Q"
+        kungfu_cache_repo, repo = self.indicator_repos(
+            "天鹅坪", "凭本事躺赢", "双线区", "34912400", token,
+        )
 
         def fake_fetch(role_id: str, zone: str, server: str, **kwargs: Any) -> Dict[str, Any]:
             return {
@@ -1672,25 +1730,34 @@ class TestJjcRankingInspectRoleRecent(unittest.IsolatedAsyncioTestCase):
 
         service = DirectJjcRankingInspectService(
             ranking_service=MagicMock(),
-            kungfu_cache_repo=MagicMock(),
+            kungfu_cache_repo=kungfu_cache_repo,
+            role_identity_repo=repo,
             match_history_client=MagicMock(),
             match_detail_client=MagicMock(),
             cache_repo=cache_repo,
             tuilan_request=MagicMock(),
-            role_indicator_fetcher=fake_fetch,
+            role_indicator_fetcher=MagicMock(return_value=fake_fetch("34912400", "双线区", "天鹅坪")),
             kungfu_pinyin_to_chinese={},
         )
 
-        result = await service.get_role_indicator(
+        request = dict(
             server="天鹅坪",
             name="凭本事躺赢",
             game_role_id="34912400",
-            global_role_id="SK01-IRDUAS-DYITXJ7CSE2K722ED5OIQGIZ5Q",
+            global_role_id=token,
             role_id="34912400",
             zone="双线区",
         )
 
-        self.assertFalse(result.get("error"))
+        missing = await service.get_role_indicator(**request)
+        self.assertEqual(missing["message"], "indicator_identity_conflict")
+        self.assertEqual(cache_repo.saved_role_indicator, [])
+        kungfu_cache_repo.upsert_role_identity_from_indicator.assert_not_awaited()
+        raw = fake_fetch("34912400", "双线区", "天鹅坪")
+        raw["data"]["role_info"] = {"role_id": "34912400", "global_role_id": token}
+        service.role_indicator_fetcher.return_value = raw
+        result = await service.get_role_indicator(**request)
+        self.assertFalse(result.get("error"), result)
         self.assertEqual(result["indicator"]["type"], "3d")
         self.assertEqual(result["indicator"]["total_matches"], 391)
         self.assertEqual(result["indicator"]["win_rate"], 61.9)
