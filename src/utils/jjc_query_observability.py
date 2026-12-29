@@ -43,6 +43,17 @@ def _emit(packet, level="INFO"):
         _base_logger.log(getattr(logging, level, logging.INFO), text)
 
 
+def sk01_outcome(status):
+    """Report only a bounded result and correlation ID. No identity or upstream data."""
+    if status not in {"verified", "unverified", "conflict", "audit_failed", "write_unknown",
+                      "ownership_restored", "rollback_failed", "readback_changed"}:
+        return
+    trace = _CURRENT.get()
+    _emit({"event": "jjc_sk01_recovery", "status": status,
+           "request_id": trace.request_id if trace else ""},
+          "INFO" if status == "verified" else "WARNING")
+
+
 class QueryTrace:
     def __init__(self, kind):
         self.request_id = uuid4().hex

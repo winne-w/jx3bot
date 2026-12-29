@@ -5,6 +5,7 @@ import copy
 import inspect
 import threading
 import time
+from datetime import datetime, timezone
 from weakref import WeakKeyDictionary
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Union
@@ -15,6 +16,7 @@ from src.utils.jjc_query_observability import (foreground_safe_logger, begin_que
 
 logger = foreground_safe_logger(logger, component="inspect")
 import config as cfg
+from src.services.jx3.sk01_recovery import rotation_target
 
 from src.services.jx3.jjc_cache_repo import JjcCacheRepo
 from src.infra.jjc_foreground_mongo import (ForegroundMongoFailure, ForegroundMongoSession, default_controller)
@@ -733,6 +735,7 @@ class JjcRankingInspectService:
                                 break
                             local = None
                 context.local_identity = local
+                context.requested_role_name = name
                 if local:
                     if identity_hints_conflict(local, server, hints):
                         return {'error': True, 'message': 'indicator_identity_conflict'}
@@ -905,9 +908,10 @@ class JjcRankingInspectService:
                 and cached_data.get("season_start_time") == self.season_start_time
             )
             cached_identity = cached_data.get("identity")
-            same_identity = bool(cached_identity) and isinstance(cached_identity, dict) and self._cached_indicator_matches_identity(
-                identity, cached_identity,
-            )
+            same_identity = (isinstance(cached_identity, dict) and bool(cached_identity)
+                             and cached_identity.get("global_role_id") == identity.get("global_role_id")
+                             and self._cached_indicator_matches_identity(
+                                 identity, cached_identity))
             if cached and same_season and same_identity:
                 data = copy.deepcopy(cached_data)
                 data["identity"] = self._serialize_identity(identity)
@@ -1182,7 +1186,15 @@ class JjcRankingInspectService:
                     zone=query_zone, server=server, allowed_names=allowed_names, request_hints=hints)):
             raw = copy.deepcopy(resolution["indicator_raw"])
         recovery_enabled = bool(getattr(cfg, "JJC_ROLE_IDENTITY_RECOVERY_ENABLED", 0) and identity_only and snapshot)
+        rotate = (getattr(cfg, "JJC_ROLE_IDENTITY_RECOVERY_ENABLED", 0)
+                  and getattr(cfg, "JJC_SK01_RECOVERY_ENABLED", 0)
+                  and not global_role_id and type(self.season_start_time) is int and self.season_start_time > 0
+                  and snapshot and snapshot.get("server") == server
+                  and snapshot.get("name") == getattr(self.query_context, "requested_role_name", name)
+                  and (identity_only or resolution.get("identity_source") == "role_identity_name_match"))
+        held = None
         if raw is None and query_id and query_zone and not recovery_enabled:
+            observed_at = datetime.now(timezone.utc)
             try:
                 raw = await self._run_serialized_tuilan_query(
                     "role_indicator", f"role_indicator:{server}:{name}", self.role_indicator_fetcher,
@@ -1195,11 +1207,15 @@ class JjcRankingInspectService:
             except Exception as exc:
                 logger.warning("JJC indicator transport failed: {}", type(exc).__name__)
                 return await refresh_failed("indicator_unavailable")
-        if recovery_enabled and raw is None:
+            # The public ranking page also sends name-only requests. Feed only an
+            # exact local rotation into recovery, without granting ID repair.
+            if rotate and rotation_target(snapshot, raw):
+                held = dict(role_id=query_id, zone=query_zone, server=server, observed_at=observed_at)
+        if (recovery_enabled and raw is None) or held:
             try:
                 loader = getattr(self.kungfu_cache_repo, "load_query_id_recovery_candidates", None)
                 try:
-                    candidates = await loader(snapshot) if callable(loader) else []
+                    candidates = await loader(snapshot) if callable(loader) and not held else []
                 except Exception as exc:
                     logger.warning("JJC recovery locators unavailable: {}", exc)
                     candidates = []
@@ -1253,6 +1269,9 @@ class JjcRankingInspectService:
                     recovery = await recover_query_ids(
                         snapshot, identity_repo=self._role_identity_repo(), candidates=candidates,
                         indicator_fetcher=fetch_indicator,
+                        current_indicator=raw if held else None, current_indicator_request=held,
+                        max_logical_calls=4 if held else 5,
+                        sk01_season_start=self.season_start_time if rotate else None,
                         replay_fetcher=fetch_replay, history_fetcher=fetch_history, publish=True,
                         deadline_seconds=min(15.0, self.query_context.remaining()) if self.query_context else 15.0,
                     )
@@ -1269,6 +1288,8 @@ class JjcRankingInspectService:
                 if recovery.get("status") == "busy":
                     return await refresh_failed('indicator_query_busy')
                 if recovery.get("status") in {"healthy", "recovered"}:
+                    if recovery.get("rotated"):
+                        resolution["identity_published"] = True
                     snapshot = copy.deepcopy(recovery["identity"])
                     identity = self._serialize_identity(snapshot)
                     query_id, query_zone = identity.get("game_role_id"), identity.get("zone")

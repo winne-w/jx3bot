@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 
 from src.services.jx3.indicator_utils import parse_3v3_indicator
+from src.services.jx3.sk01_recovery import prove_rotation, rotation_target
+from src.utils.jjc_query_observability import sk01_outcome
 from src.services.jx3.jjc_role_query_context import release_after_owners
 from src.services.jx3.role_identity_matching import validate_query_id_evidence
 
@@ -84,6 +86,7 @@ async def recover_query_ids(
     current_indicator: Optional[Dict[str, Any]] = None,
     current_indicator_request: Optional[Dict[str, Any]] = None,
     replay_data: Optional[Dict[str, Any]] = None,
+    sk01_season_start: Optional[int] = None,
     deadline_seconds: float = 15.0, max_logical_calls: int = 5, publish: bool = False,
 ) -> Dict[str, Any]:
     """Verify by default. Explicit publication is an archived snapshot CAS, never an upsert."""
@@ -174,6 +177,27 @@ async def recover_query_ids(
             snapshot, current, role_id=current_id, zone=zone, server=server,
         ):
             return outcome("healthy", raw=current)
+
+        if type(sk01_season_start) is int and sk01_season_start > 0 and history_fetcher:
+            target = rotation_target(snapshot, current)
+            if target:
+                proof = await prove_rotation(snapshot, target, sk01_season_start, call,
+                                             history_fetcher, replay_fetcher, indicator_fetcher)
+                if not proof or time.monotonic() >= deadline:
+                    sk01_outcome("unverified")
+                    return outcome("unresolved", reason="sk01_unverified")
+                mid, final = proof
+                if not publish:
+                    return outcome("ready", raw=final)
+                saved = await identity_repo.replace_sk01_if_unchanged(
+                    snapshot, global_role_id=target, observed_at=observed_at,
+                    evidence_match_id=mid, deadline=deadline)
+                if not saved or time.monotonic() >= deadline:
+                    sk01_outcome("conflict")
+                    return outcome("conflict", reason="sk01_cas")
+                result = outcome("recovered", raw=final, rotated=True)
+                result["identity"] = saved
+                return result
 
         alternatives = [row for row in collect_query_id_candidates(snapshot, candidates)
                         if row["zone"] == zone and row["server"] == server and row["role_id"] != current_id]
