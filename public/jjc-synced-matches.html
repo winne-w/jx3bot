@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>JJC 对局查询</title>
     <style>
         :root {
@@ -964,6 +964,7 @@
         }
     </style>
     <link rel="stylesheet" href="jjc-site.css">
+    <link rel="stylesheet" href="jjc-mobile.css">
 </head>
 <body>
     <main class="page">
@@ -2307,13 +2308,16 @@
             `;
         }
 
-        function renderMatchDetailModal(payload, focusPlayer) {
+        function renderMatchDetailModal(payload, focusPlayer, target) {
+            const title = target?.title || matchModalTitle;
+            const subtitle = target?.subtitle || matchModalSubtitle;
+            const body = target?.body || matchModalBody;
             if (payload.unavailable) {
-                matchModalTitle.textContent = "对局详情";
-                matchModalSubtitle.textContent = payload.cache?.cached_at
+                title.textContent = "对局详情";
+                subtitle.textContent = payload.cache?.cached_at
                     ? `详情更新时间：${formatTime(payload.cache.cached_at)}`
                     : "暂时没有可查看的详情";
-                matchModalBody.innerHTML = `
+                body.innerHTML = `
                     <div class="modal-loading">
                         该对局查询不到数据
                         <div class="player-meta">对局编号：${escapeHtml(payload.match_id || "-")}</div>
@@ -2324,11 +2328,11 @@
 
             const detail = payload.detail || {};
             const basicInfo = detail.basic_info || {};
-            matchModalTitle.textContent = "对局详情";
-            matchModalSubtitle.textContent = payload.cache?.cached_at
+            title.textContent = "对局详情";
+            subtitle.textContent = payload.cache?.cached_at
                 ? `详情更新时间：${formatTime(payload.cache.cached_at)}`
                 : "正在查看对局详情";
-            matchModalBody.innerHTML = `
+            body.innerHTML = `
                 <div class="detail-summary-grid">
                     <div class="detail-summary-card"><strong>${escapeHtml(formatMapName(basicInfo.map))}</strong><span class="player-meta">地图</span></div>
                     <div class="detail-summary-card"><strong>${formatGrade(basicInfo.grade)}</strong><span class="player-meta">分段</span></div>
@@ -2346,6 +2350,7 @@
             if (!matchId) {
                 return;
             }
+            if (window.jjcMobile?.match(matchId, focusPlayer)) return;
             openModal(matchModal);
             matchModalTitle.textContent = "对局详情";
             matchModalSubtitle.textContent = "";
@@ -2746,5 +2751,6 @@
         maybeShowAnnouncementOnLoad();
         initFloatingFeedback();
     </script>
+    <script src="jjc-mobile.js"></script>
 </body>
 </html>

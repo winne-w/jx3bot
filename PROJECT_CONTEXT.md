@@ -145,6 +145,7 @@ python -m py_compile <相关 service/storage 文件>
 
 ## 文档更新规则
 
+- 四个公开 JJC 入口共用 `public/jjc-mobile.js` 和 `public/jjc-mobile.css`。700px 及以下启用移动详情栈与窄屏布局。修改后使用已安装 Playwright Chromium 的环境运行 `python tests/jjc_mobile_browser.py`。
 - `public/index.html` 与 `public/jjc-ranking-stats.html` 是同一个排名页面的两个入口，内容须保持一致；修改任一入口后同步另一个，并运行 `python -m unittest tests.test_jjc_data_center_navigation`。公开四个 JJC 页面与隐藏监控页 `public/jjc-sync-queue.html` 统一由 `public/jjc-site.css` 控制清爽现代浅色设计变量、内容最大宽度（1920px）与页面边距，不在单页覆盖 `.page` 宽度；四个公开页面导航栏严格保持 `心法排名 / 对局查询 / 心法对阵` 三项，不暴露 `jjc-sync-queue.html` 链接。
 - 改动启动方式、端口、环境变量时，同时更新 `README.md`、`README-Docker.md`、`docs/references/runbook.md`。
 - 改动模块边界、目录职责时，同时更新 `project-architecture.md` 和 `docs/exec-plans/active/refactor-plan.md`。

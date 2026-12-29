@@ -1,0 +1,144 @@
+/* Only mobile-created views keep this layout after rotation. */
+html.jjc-viewing, .jjc-viewing body { overflow: hidden; }
+.jjc-viewing .floating-feedback { display: none; }
+.jjc-panel, .mobile-role .modal-card {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    overflow: hidden;
+    color: var(--jx3-ink);
+    background: var(--jx3-bg);
+    overflow-wrap: anywhere;
+}
+.jjc-panel[open], .mobile-role .modal-card { display: flex; flex-direction: column; }
+.mobile-role.modal-overlay { padding: 0; }
+.jjc-panel::backdrop { background: rgb(15 23 42 / 42%); }
+.jjc-panel.jjc-sheet {
+    margin: auto 0 0;
+    height: auto;
+    max-height: 75dvh;
+    background: white;
+    border-radius: 20px 20px 0 0;
+}
+.jjc-sheet .mobile-body { white-space: pre-wrap; line-height: 1.7; }
+.mobile-header, .mobile-role .modal-header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: calc(6px + env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) 6px max(10px,env(safe-area-inset-left));
+    border-bottom: 1px solid var(--stroke);
+    background: white;
+}
+.mobile-labels, .mobile-role .modal-header > div { flex: 1; min-width: 0; text-align: center; }
+.mobile-title, .mobile-role .modal-title { font-size: 1rem; margin: 0; }
+.mobile-subtitle { font-size: .75rem; color: var(--muted); }
+.mobile-body, .mobile-role #role-modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior-y: contain;
+    padding: 12px max(12px,env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+}
+.mobile-action, .mobile-role .modal-close, .mobile-name {
+    color: var(--jx3-primary-ink);
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0 6px;
+    font: inherit;
+    font-weight: 600;
+    min-height: 44px;
+    min-width: 44px;
+    flex-shrink: 0;
+}
+.mobile-header button:last-child, .mobile-role .modal-close { font-size: 1.5rem; }
+.jjc-panel .mobile-name { max-width: 100%; padding: 0; text-align: left; white-space: normal; }
+.jjc-panel :is(.team-grid,.team-player-list) { grid-template-columns: minmax(0,1fr); gap: 10px; }
+.jjc-panel .detail-summary-grid, .mobile-role .role-overview {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.jjc-panel :is(.team-card,.team-player,.detail-summary-card) { padding: 10px; min-width: 0; }
+.jjc-panel :is(.team-title-row,.team-player-top,.team-player-bottom) { flex-wrap: wrap; gap: 4px 10px; }
+.jjc-panel .team-player { cursor: default; }
+.jjc-panel .team-player-bottom { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.mobile-build { margin-top: 8px; border-top: 1px solid var(--stroke); }
+.mobile-build summary { line-height: 44px; color: var(--jx3-primary-ink); font-size: .88rem; font-weight: 600; }
+.mobile-build .icon-grid { grid-template-columns: repeat(auto-fill,44px); gap: 6px; }
+.mobile-build .icon-chip:not(.empty) { width: 44px; height: 44px; padding: 0; }
+.mobile-build .empty { width: auto; height: auto; grid-column: 1/-1; }
+.mobile-build .talent-chip::after, .mobile-build .icon-chip::after { display: none; }
+.mobile-record {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 10px;
+    align-items: center;
+    width: 100%;
+    margin-bottom: 8px;
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px solid var(--stroke);
+    background: white;
+    color: inherit;
+    text-align: left;
+    line-height: 1.6;
+}
+.mobile-record .victory { color: #087954; }
+.mobile-record .defeat { color: #b83e44; }
+.mobile-more { text-align: center; }
+.mobile-loading { color: var(--muted); padding: 12px; }
+.mobile-loading::after, .mobile-role .modal-loading:not(.error)::after {
+    content: "";
+    display: block;
+    height: 240px;
+    margin-top: 14px;
+    background: repeating-linear-gradient(#e4eaf4 0 64px, transparent 64px 80px);
+    border-radius: 10px;
+}
+@media (max-width: 700px) {
+    .page .history-field { min-width: 0; max-width: 100%; flex: 1 1 120px; }
+    .page .snapshot-field { flex-basis: 100%; }
+    .page .tab-group { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+    .page .tab-export-btn { min-height: 44px; }
+    .page { overflow-wrap: anywhere; }
+    .page .site-nav { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin: 0; gap: 3px; }
+    .page .site-nav a { padding: 0 2px; line-height: 44px; text-align: center; white-space: normal; }
+    .page :is(input,select) { min-width: 0; max-width: 100%; font-size: 16px; min-height: 44px; }
+    .page :is(.tabs,.range-heading,.ranking-list-toolbar,.role-header,.match-list-toolbar,.role-overview-toolbar),
+    .mobile-role :is(.match-list-toolbar,.role-overview-toolbar) { display: flex; flex-wrap: wrap; gap: 8px; }
+    .page :is(.grid,.teams,.match-teams,.results-workspace,.search-form) { grid-template-columns: minmax(0,1fr); }
+    .page :is(.panel,.range-card,.ranking-list-card,.match-column,.win-rate-panel) { padding: 12px; min-width: 0; }
+    .page :is(.tab-btn,.export-btn,.primary-btn,.pager button,.match-refresh-btn),
+    .mobile-role :is(.match-refresh-btn,.load-more-btn) { min-height: 44px; min-width: 44px; }
+    .page :is(.field,.ranking-table,.ranking-row > span,.detail-name,.bar-kungfu,.range-heading,.match-row-btn) {
+        min-width: 0; white-space: normal; overflow-wrap: anywhere;
+    }
+    .page .ranking-row.header { display: none; }
+    .page .ranking-row-list {
+        grid-template-columns: auto minmax(0,1fr) auto;
+        grid-template-areas: "rank name score" "rank kungfu kungfu" "rank info info";
+        gap: 4px 10px;
+        padding: 10px;
+    }
+    .page .ranking-row-list > span:first-child { grid-area: rank; align-self: start; color: var(--muted); }
+    .page .ranking-row-list > span:nth-child(2) { grid-area: name; }
+    .page .ranking-row-list > span:nth-child(3) { display: flex; grid-area: kungfu; }
+    .page .ranking-row-list > span:nth-child(4) { display: block; grid-area: score; font-weight: bold; }
+    .page .ranking-row-list > span:nth-child(5) { grid-area: info; font-size: .8rem; }
+    .page .ranking-name-btn, .page .ranking-display * { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+    .page .detail-item { grid-template-columns: auto minmax(0,1fr) auto; gap: 6px; }
+    .page .bar-row { grid-template-columns: minmax(0,1fr) auto auto; gap: 6px 10px; padding-block: 6px; }
+    .page .bar-kungfu { text-align: left; }
+    .page .bar-row .bar { grid-row: 2; grid-column: 1/-1; height: 8px; }
+}
