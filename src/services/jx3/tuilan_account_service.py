@@ -2,7 +2,7 @@
 import re
 
 from src.storage.mongo_repos.tuilan_account_repo import (
-    load_roster, read_inputs, store_roster, update_agent,
+    load_roster, read_inputs, store_roster,
 )
 
 LEGACY_IDS = ("01", "02")
@@ -116,7 +116,7 @@ def report(collection, account, version, status, now, roster=None):
     return collection.update_one(query, {"$set": fields}).matched_count == 1
 
 
-def read_health(db, heartbeat=False, legacy=False, allowed=None):
+def read_health(db, legacy=False, allowed=None):
     roster = load_roster(db)
     ids = [k for k in _settings(roster) if allowed is None or k in allowed]
     state, docs, workers, now = read_inputs(db, ids if roster is None else [])
@@ -125,6 +125,4 @@ def read_health(db, heartbeat=False, legacy=False, allowed=None):
         docs = [dict(health[key], _id=key) for key in ids if key in health]
     view = snapshot(state, docs, workers, now, legacy, roster, allowed)
     view["revision"] = roster["revision"] if roster else 0
-    last = update_agent(db, view, now, heartbeat)
-    view["agent_online"] = bool(last and last >= now - 300)
     return view

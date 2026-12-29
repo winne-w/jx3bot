@@ -12,7 +12,6 @@ class RosterTests(unittest.TestCase):
         self.col.find_one.return_value = None
         self.db.jjc_sync_state.find_one.return_value = None
         self.db.tuilan_accounts.find.return_value = []
-        self.db.tuilan_agent_health.find_one.return_value = None
 
     def save(self, ids, revision=1):
         data = {"revision": revision, "accounts": [{"id": key} for key in ids]}
