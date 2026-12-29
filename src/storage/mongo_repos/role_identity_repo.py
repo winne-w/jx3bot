@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import time
 import math
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -10,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from nonebot import logger
-from src.utils.jjc_query_observability import foreground_safe_logger
+from src.utils.jjc_query_observability import foreground_safe_logger, sk01_outcome
 
 logger = foreground_safe_logger(logger, component="identity_repo")
 from pymongo.errors import DuplicateKeyError
@@ -27,6 +28,10 @@ from src.domain.role_identity import (
 )
 
 SCHEMA_VERSION = 1
+# Non-blocking striped locks also cover foreground requests on different loops.
+_SK01_LOCKS = tuple(threading.Lock() for _ in range(64))
+_SK01_FIELDS = ("global_role_id", "global_role_id_refreshed_at",
+                "global_role_id_refresh_source", "updated_at")
 
 QUERY_ID_CAS_FIELDS = (
     "_id", "identity_key", "identity_level", "global_id", "global_role_id", "server",
@@ -39,6 +44,15 @@ _QUERY_ID_UPDATE_FIELDS = (
     "role_id", "game_role_id", "global_role_id_refreshed_at",
     "global_role_id_refresh_source", "updated_at",
 )
+
+
+def _game_role_locators(zone: str, game_role_id: str) -> List[Dict[str, str]]:
+    """Use the same canonical and legacy locators for lookup and ownership checks."""
+    return [
+        {"zone": zone, "game_role_id": game_role_id},
+        {"zone": zone, "role_id": game_role_id},
+        {"identity_key": f"game:{zone}:{game_role_id}"},
+    ]
 
 
 def _snapshot_filter(expected: Dict[str, Any]) -> Dict[str, Any]:
@@ -309,13 +323,7 @@ class RoleIdentityRepo:
         return self._strip_id(doc)
 
     async def find_by_game_role_id(self, zone: str, game_role_id: str) -> Optional[Dict[str, Any]]:
-        doc = await self._col().find_one({
-            "$or": [
-                {"zone": zone, "game_role_id": game_role_id},
-                {"zone": zone, "role_id": game_role_id},
-                {"identity_key": f"game:{zone}:{game_role_id}"},
-            ]
-        })
+        doc = await self._col().find_one({"$or": _game_role_locators(zone, game_role_id)})
         return self._strip_id(doc)
 
     async def find_by_name(self, server: str, name: str) -> List[Dict[str, Any]]:
@@ -866,6 +874,110 @@ class RoleIdentityRepo:
 
         await self._col().update_one(_snapshot_filter(existing), {"$set": set_fields})
         return await self.get_by_id(object_id)
+
+    async def load_sk01_replay(self, match_id: int) -> Optional[Dict[str, Any]]:
+        """Read original replay evidence only, never hydrated detail or derived participants."""
+        db = self.db if self.db is not None else _get_db()
+        doc = await db.jjc_match_detail.find_one({"match_id": match_id}, {
+            "_id": 0, "data.replay.code": 1, "data.replay.error": 1,
+            "data.replay.status_code": 1, "data.replay.data.match_id": 1,
+            "data.replay.data.players": 1,
+        })
+        return ((doc or {}).get("data") or {}).get("replay")
+
+    async def replace_sk01_if_unchanged(
+        self, expected: Dict[str, Any], *, global_role_id: str, observed_at: datetime,
+        evidence_match_id: int, deadline: float = float("inf"),
+    ) -> Optional[Dict[str, Any]]:
+        """Only called after two indicators, two histories and a verified replay."""
+        from src.storage.mongo_repos.role_identity_changes_repo import RoleIdentityChangesRepo
+
+        gid, old = expected.get("global_id"), expected.get("global_role_id")
+        if (not isinstance(expected.get("_id"), ObjectId) or not gid
+                or expected.get("identity_key") != "global_id:" + str(gid)
+                or not old or old == global_role_id or not global_role_id.startswith("SK01-")
+                or type(evidence_match_id) is not int or evidence_match_id <= 0
+                or observed_at.tzinfo is None or time.monotonic() >= deadline):
+            return None
+        previous = expected.get("global_role_id_refreshed_at")
+        if isinstance(previous, datetime):
+            if (previous if previous.tzinfo else previous.replace(tzinfo=timezone.utc)) >= observed_at:
+                return None
+
+        lock = _SK01_LOCKS[hash(global_role_id) % len(_SK01_LOCKS)]
+        if not lock.acquire(blocking=False):
+            return None
+        try:
+            col = self._col()
+            events = RoleIdentityChangesRepo(db=self.db)
+            other = {"_id": {"$ne": expected["_id"]}, "$or": [
+                {"global_role_id": {"$in": [old, global_role_id]}},
+                {"identity_key": {"$in": ["global:" + old, "global:" + global_role_id]}},
+                {"server": expected["server"], "name": expected["name"]},
+                *_game_role_locators(expected["zone"], expected["game_role_id"]),
+            ]}
+            if await col.find_one(other, {"_id": 1}):
+                return None
+            # Never rotate back to a retired token, even after a delayed response.
+            if await self._history_col().find_one({"global_role_id": global_role_id}, {"_id": 1}):
+                return None
+            if await events.has_previous_token(gid, global_role_id):
+                return None
+            guard = _snapshot_filter(expected)
+            current = await col.find_one(guard)
+            if not current or time.monotonic() >= deadline:
+                return None
+            if not await self._archive_profile_snapshot(
+                    current, replaced_by_identity_key=current["identity_key"],
+                    archive_reason="sk01_rotated", source="sk01_recovery",
+                    observed_match_time=None, archived_at=observed_at):
+                return None
+            changes = dict(global_role_id=global_role_id, updated_at=observed_at,
+                           global_role_id_refreshed_at=observed_at,
+                           global_role_id_refresh_source=STRICT_QUERY_ID_REFRESH_SOURCE)
+            if time.monotonic() >= deadline:
+                return None
+            try:
+                result = await col.update_one(guard, {"$set": changes})
+            except Exception:
+                sk01_outcome("write_unknown")
+                raise
+            if result.matched_count != 1:
+                return None
+            after = await col.find_one(_snapshot_filter(dict(current, **changes)))
+            if not after:
+                sk01_outcome("readback_changed")
+                return None
+            if await col.find_one(other, {"_id": 1}):
+                restored = await self.rollback_sk01_if_unchanged(after, current)
+                sk01_outcome("ownership_restored" if restored else "rollback_failed")
+                return None
+            for attempt in range(2):
+                try:
+                    await events.record_change(global_id=gid, before=current, after=after,
+                                               evidence_source="sk01_recovery",
+                                               evidence_match_id=evidence_match_id,
+                                               observed_at=observed_at.timestamp())
+                    break
+                except Exception:
+                    if attempt:
+                        sk01_outcome("audit_failed")
+            sk01_outcome("verified")
+            return after
+        finally:
+            lock.release()
+
+    async def rollback_sk01_if_unchanged(self, after: Dict[str, Any], before: Dict[str, Any]) -> bool:
+        if (not after.get("_id") or after["_id"] != before.get("_id")
+                or after.get("global_id") != before.get("global_id")
+                or not has_verified_query_ids(after)):
+            return False
+        update = {"$set": {k: before[k] for k in _SK01_FIELDS if k in before}}
+        missing = {k: "" for k in _SK01_FIELDS if k not in before}
+        if missing:
+            update["$unset"] = missing
+        result = await self._col().update_one(_snapshot_filter(after), update)
+        return result.matched_count == 1
 
     async def replace_query_ids_if_unchanged(
         self,

@@ -60,6 +60,17 @@ class _FakeAsyncCollection:
         return _Cursor(matched)
 
 
+class TokenEvents(unittest.IsolatedAsyncioTestCase):
+    async def test_distinct_rotations_same_match(self):
+        col = _FakeAsyncCollection()
+        repo = RoleIdentityChangesRepo({"role_identity_changes": col})
+        for old, new in [("a", "b"), ("a", "b"), ("b", "c")]:
+            await repo.record_change(global_id="100", before={"global_role_id": old},
+                                     after={"global_role_id": new}, evidence_match_id=3,
+                                     evidence_source="sk01_recovery")
+        self.assertEqual([d["change_type"] for d in col.docs], ["token_rotated"] * 2)
+
+
 class _FakeSyncCollection:
     def __init__(self, initial=None):
         self.docs = list(initial or [])

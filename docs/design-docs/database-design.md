@@ -248,6 +248,10 @@
 
 ### `role_identities`
 
+个人指标轮换由 replace_sk01_if_unchanged 专用入口执行。role_identities_history 先存原文，archive_reason 为 sk01_rotated，archive_source 为 sk01_recovery。主档条件更新 global_role_id、global_role_id_refresh_source、global_role_id_refreshed_at、updated_at，复用 indicator_replay_verified 保护。数字身份、名称、账号、局部 ID 和同步水位不变。SK01 普通索引无法保证跨文档唯一，写前后核对归属，冲突时仅按写后快照补偿。
+
+role_identity_changes 在主档更新且复核后记 token_rotated，来源 sk01_recovery，以 global_id、类型、证明局及前后 global_role_id 区分不同轮换。事件使用现有字段，不新增索引。跨集合操作非原子，归档数不能替代成功数。已退休标识不得自动反向覆盖。
+
 查询 ID 恢复复用 `game_role_id` / `role_id`，不增加集合、字段或索引。仅原始成功 indicator 的请求/响应 ID、服务器、区服、SK01、名字与独立 replay 精确数字 `global_id` 映射一致时，内部 `replace_query_ids_if_unchanged` 才能以全画像快照 CAS 替换两个 ID。CAS 区分缺失和 null，冲突不强写；不改变稳定主键、画像对局水位或同步进度。
 
 复用的 `global_role_id_refreshed_at` 为本次严格请求开始的 UTC Date（毫秒精度），`global_role_id_refresh_source=indicator_replay_verified` 表示严格证据；普通调用方不能仅复制标签获得权限。严格标记后，历史/未验证写入不能部分回退服务器、名字、规范化字段、区服和 ID 组合，普通刷新不推进或擦除该标记。再次转服/改名超出本次 ID-only 范围，保守列为未解决。

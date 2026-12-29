@@ -215,6 +215,11 @@
 ### Requirement: 原榜本人历史独立分类
 系统SHALL保留同一原始榜单行的真实SK01来源及绑定摘要，严格区分SK01与numeric G，冲突拒绝。正常良好结果优先；未知且无完整性/鉴权阻断时允许按原榜SK01直接读取个人history，无需旧局部ID indicator先成功。仅新默认统计触发。
 
+#### Scenario: 本轮实时心法查询熔断
+- **WHEN** 实时心法请求连续失败触发熔断，后续角色缓存及本地证据不足，原榜本人来源通过校验
+- **THEN** 跳过实时心法请求，仍允许在既有预算内查询本人战绩
+- **AND** 只用缓存、共享冷却、鉴权失败、限流或个人查询已停止时，不发起个人请求
+
 #### Scenario: 固定队无法唯一交集
 - **WHEN** 原榜SK01可信且个人history可取最近10胜，但回放交集包含多个固定队友
 - **THEN** 以个人history独立判定心法，保留个人来源，不选择numeric G或授予当前身份写权
@@ -236,6 +241,10 @@
 
 ### Requirement: 独立冻结来源兼容与隐私
 系统SHALL对personal_history单列来源/计数，缓存覆盖率仍只计fresh/stale，总分类覆盖率包含个人历史。可信本人武器计入装备比例及筛选。私有来源和packet受revision绑定，公开V1V2共用嵌套白名单，不输出SK01、账号、原包或snapshot引用；旧证据与revision可读。动态GET不外呼、退役/停用/撤销保持，旧榜不重建。行为撤销须保留已生成个人证据reader。
+
+#### Scenario: 读取含个人历史证据的冻结快照
+- **WHEN** 用户通过公开 V1 或 V2 接口读取包含个人历史证据的有效冻结榜
+- **THEN** 系统单列个人历史来源，不将其计入 fresh 或 stale 覆盖率，且响应不得包含 SK01、账号、原包或私有快照引用
 
 ### Requirement: 排名补查以初始身份语义绑定采纳结果
 
@@ -290,3 +299,23 @@ An explicitly authorized administrative repair SHALL freeze the target and origi
 #### Scenario: Repair this round's missing classifications
 - **WHEN** the exact authorized unknown set is independently verified and candidate validation succeeds
 - **THEN** only that set changes, the other frozen rows and independent peak/source records remain unchanged, and all V2 derived reads refer to the same new revision
+
+### Requirement: 个人指标查询安全恢复 SK01
+系统 SHALL 仅在开关开启、唯一数字身份与实时定位完整一致、仅 SK01 变化、双历史最近三局及分数一致、独立回放验证本人且二次指标稳定时，允许归档并条件替换 SK01。
+
+#### Scenario: 同一角色更换历史标识
+- **WHEN** 满足全部证据且新标识无其他归属，归档与条件写入成功
+- **THEN** 当次查询返回已验证的个人指标，保留原数字身份和同步进度，后续查询不复用旧标识缓存
+
+#### Scenario: 身份证据不足或竞争
+- **WHEN** 存在歧义、证据缺失、超时、归档失败或快照已变化
+- **THEN** 禁止强制迁移和发布未经验证的指标，保留原有错误处理
+
+#### Scenario: 复用画像归档与变更流水
+- **WHEN** 个人查询完成 SK01 替换并确认新归属
+- **THEN** 系统 SHALL 保留写前画像并记录 token_rotated 事件，包含前后标识、数字身份、证据来源和比赛 ID
+- **AND** 条件失配不得记成功事件，事件写失败须可观测，补记不得重复迁移或合并同局不同轮换
+
+#### Scenario: 不符合触发范围
+- **WHEN** 开关关闭、正常缓存命中或非个人指标入口
+- **THEN** 不新增迁移探测或 SK01 写入

@@ -55,6 +55,48 @@ class PersonalRankingIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 identity_enabled=identity_enabled, fallback_enabled=fallback_enabled,
                 round_context=self.context)
 
+    async def test_live_breaker_preserves_personal_history_but_not_in_cache_only_mode(self):
+        from src.services.jx3.jjc_ranking_personal_history import RankingPersonalHistoryService
+        from tests.test_jjc_ranking_personal_history import (
+            member, raw_row, history_rows, unknown_packet, SCOPE as scope, ANCHOR, NOW as now)
+
+        request = AsyncMock(return_value={"code": 0, "data": history_rows()})
+        repo = SimpleNamespace(read_self_weapon=AsyncMock(return_value={
+            "status": "unknown", "packet": unknown_packet(), "fingerprint": "b" * 64}))
+        evidence = SimpleNamespace(resolve=AsyncMock(return_value={
+            "status": "unknown", "reason": "identity_unresolved"}))
+        policy = KungfuPolicy(scope)
+        service = replace(self.service, kungfu_policy=policy, identity_evidence_service=evidence,
+                          personal_history_service=RankingPersonalHistoryService(repo, request, clock=lambda: now))
+
+        async def lookup(rank, cache_only=False):
+            return await service._query_ranking_member_with_personal_fallback(
+                dict(member(), rank=rank, found=False), None, policy, ANCHOR,
+                raw_player=dict(raw_row(), rankNum=rank), ranking_tag=52,
+                identity_enabled=True, fallback_enabled=True, round_context=self.context,
+                skip_live_query=cache_only)
+
+        with patch("src.services.jx3.jjc_ranking.cfg.JJC_RANKING_UPSTREAM_TIMEOUT_BREAKER", 1), \
+                patch("src.services.jx3.jjc_ranking.time.time", return_value=now), \
+                patch.object(JjcRankingService, "_query_ranking_live_without_publication",
+                             return_value={"status": "upstream_failure", "reason": "request_failed"}) as live:
+            await lookup(70)
+            self.assertTrue(self.context["upstream_timeout_breaker_open"])
+            request.reset_mock()
+            self.assertFalse((await lookup(71, cache_only=True))["found"])
+            request.assert_not_awaited()
+            result = await lookup(227)
+            live.assert_awaited_once()
+            self.assertFalse(evidence.resolve.call_args.kwargs["allow_remote"])
+            self.assertTrue(result["found"], result.get("kungfu_unknown_reason"))
+            self.assertEqual("personal_history", result["kungfu_freshness"])
+            self.assertEqual("灵素", result["kungfu"])
+            self.assertEqual(2, request.await_count)
+            service.kungfu_query_service.cooldown_until = now + 60
+            self.assertFalse((await lookup(419))["found"])
+            self.assertEqual(2, request.await_count)
+            live.assert_awaited_once()
+
     async def test_actual_same_row_sk01_can_reach_personal_service_without_binding(self):
         await self.lookup()
         self.personal.resolve.assert_awaited_once()

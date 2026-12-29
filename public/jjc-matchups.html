@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>竞技场心法对阵统计</title>
     <style>
         :root {
@@ -405,6 +405,7 @@
         }
     </style>
     <link rel="stylesheet" href="jjc-site.css">
+    <link rel="stylesheet" href="jjc-mobile.css">
 </head>
 <body>
     <main class="page">
@@ -1673,21 +1674,21 @@
             return card;
         }
 
-        function renderMatchDetailModal(payload) {
+        function renderMatchDetailModal(payload, target = elements) {
             if (!isValidMatchDetailPayload(payload)) {
-                elements.matchDetailSubtitle.textContent = "详情响应格式异常";
+                target.matchDetailSubtitle.textContent = "详情响应格式异常";
                 appendDetailState("详情响应格式异常，无法安全展示。", true);
                 return;
             }
-            elements.matchDetailTitle.textContent = "对局详情";
+            target.matchDetailTitle.textContent = "对局详情";
             if (payload.unavailable === true) {
-                elements.matchDetailSubtitle.textContent = "该对局暂无可用详情";
+                target.matchDetailSubtitle.textContent = "该对局暂无可用详情";
                 appendDetailState(`对局 #${detailText(payload.match_id, "—")} 暂无详情数据。`);
                 return;
             }
             const detail = payload.detail;
             const basicInfo = detail.basic_info;
-            elements.matchDetailSubtitle.textContent = payload.cache && payload.cache.cached_at
+            target.matchDetailSubtitle.textContent = payload.cache && payload.cache.cached_at
                 ? `详情缓存于 ${formatDetailTime(payload.cache.cached_at)}`
                 : "对局详情";
             const summary = document.createElement("div");
@@ -1701,7 +1702,7 @@
             const teams = document.createElement("div");
             teams.className = "team-grid";
             teams.append(renderDetailTeam(detail.team1), renderDetailTeam(detail.team2));
-            elements.matchDetailBody.replaceChildren(summary, teams);
+            target.matchDetailBody.replaceChildren(summary, teams);
         }
 
         function buildMatchDetailUrl(matchId) {
@@ -1739,6 +1740,7 @@
 
         async function loadMatchDetail(matchId, opener) {
             if (!isPositiveInteger(matchId)) return;
+            if (window.jjcMobile?.match(matchId)) return;
             const serial = state.detailRequestSerial + 1;
             state.detailRequestSerial = serial;
             if (state.detailAbortController) state.detailAbortController.abort();
@@ -2114,5 +2116,7 @@
 
         initialize();
     </script>
+    <script src="jjc-desktop.js"></script>
+    <script src="jjc-mobile.js"></script>
 </body>
 </html>

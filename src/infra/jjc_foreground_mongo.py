@@ -30,7 +30,7 @@ class ForegroundMongoFailure(Exception):
         super().__init__(code)
 
 
-COLLECTIONS = frozenset(("role_identities", "role_identities_history", "role_jjc_cache",
+COLLECTIONS = frozenset(("role_identities", "role_identities_history", "role_identity_changes", "role_jjc_cache",
     "jjc_ranking_cache", "jjc_role_indicator", "jjc_role_recent", "jjc_match_detail", "jjc_match_participants"))
 WRITES = frozenset(("insert_one", "insert_many", "update_one", "update_many", "replace_one",
                     "delete_one", "delete_many", "find_one_and_update", "bulk_write"))

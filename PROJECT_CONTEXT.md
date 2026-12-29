@@ -1,5 +1,9 @@
 # PROJECT_CONTEXT.md
 
+## 排行榜个人指标 SK01 变更恢复（2026-12-29）
+
+JJC_ROLE_IDENTITY_RECOVERY_ENABLED 与 JJC_SK01_RECOVERY_ENABLED 同时开启才允许个人指标轮换。默认关闭后一个。普通精确本地匹配与 identity_only 共享当前指标、双历史、回放、复核指标的五次总预算。只改 SK01 与观测字段，归档和事件语义见数据库设计。显式 SK01、旧标识失效、多重身份变化均不自动轮换。后台同步、近期对局、CLI 和榜单统计无新增迁移权限。运行与补记见 docs/references/runbook.md。
+
 ## 排名独立证据恢复（2026-12-01，已发布并完成24人补齐）
 
 需求与验收见 `openspec/changes/archive/2026-12-01-jjc-ranking-evidence-recovery/`。完整定位一致但SK01不同产生专用失败，仍拒绝实时发布，仅可用独立本地证明恢复本轮心法；真实身份/scope/租约/发布完整性失败继续停止。当前大区完整见证和全部候选唯一G可与同G历史大区记录并存，新例外classification_only不得获得canonical/显示绑定或队列写权。原榜缺账号的个人心法仅在双SK一致、双读和最新在窗对局区服分数匹配时可用，武器service/repo零读取拒绝、reader强制未知且无队友，旧账号齐全路径兼容。
@@ -145,6 +149,7 @@ python -m py_compile <相关 service/storage 文件>
 
 ## 文档更新规则
 
+- 四个公开 JJC 入口共用 `public/jjc-mobile.js` 和 `public/jjc-mobile.css`。700px 及以下启用移动详情栈与窄屏布局。修改后使用已安装 Playwright Chromium 的环境运行 `python tests/jjc_mobile_browser.py`。
 - `public/index.html` 与 `public/jjc-ranking-stats.html` 是同一个排名页面的两个入口，内容须保持一致；修改任一入口后同步另一个，并运行 `python -m unittest tests.test_jjc_data_center_navigation`。公开四个 JJC 页面与隐藏监控页 `public/jjc-sync-queue.html` 统一由 `public/jjc-site.css` 控制清爽现代浅色设计变量、内容最大宽度（1920px）与页面边距，不在单页覆盖 `.page` 宽度；四个公开页面导航栏严格保持 `心法排名 / 对局查询 / 心法对阵` 三项，不暴露 `jjc-sync-queue.html` 链接。
 - 改动启动方式、端口、环境变量时，同时更新 `README.md`、`README-Docker.md`、`docs/references/runbook.md`。
 - 改动模块边界、目录职责时，同时更新 `project-architecture.md` 和 `docs/exec-plans/active/refactor-plan.md`。

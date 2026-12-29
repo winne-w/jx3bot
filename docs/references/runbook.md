@@ -1,5 +1,13 @@
 # 运行与回归手册
 
+## 个人指标 SK01 轮换
+
+先保持 JJC_SK01_RECOVERY_ENABLED=0 发布，核实配置、普通查询及旧冲突。原 JJC_ROLE_IDENTITY_RECOVERY_ENABLED 必须开启。备份运行配置并仅设置新键为 1，重启后用不带 SK01 的个人指标请求验证。对照近期对决、第二次查询缓存、归档和事件增量，另查正常角色。检查 HTTP、QQ、同步 worker 和 jjc_sk01_recovery 日志。任何错绑或连续写失败立即关闭新开关并重启。仅关闭开关不会还原数据。
+
+排查 audit_failed、write_unknown、readback_changed 或 rollback_failed 时按请求时间、受控查询证据和数字主键核对 role_identities_history、当前画像和 role_identity_changes。确认归档、写后观测时间、新旧标识和证明局一致才允许调用 RoleIdentityChangesRepo.record_change 补记，使用原 global_id、before、after、evidence_match_id、observed_at 及来源 sk01_recovery。无法证明时转人工核查。严禁重跑条件迁移来补事件。两个进程的写前归档可能多于成功数。
+
+误绑定时用原归档恢复前先核查旧标识无其他归属。用原 _id 重构 before，after 必须为实际迁移后快照。调用 rollback_sk01_if_unchanged(after, before)，失配停止，不覆盖后续画像。回读后另记反向事件，来源 sk01_rollback，保留原事件。发布只包含本次源码清单，回退源码时校验备份和当前版本，保留其他运行配置和榜单快照。
+
 ## 显式授权的排名快照修复
 
 仅在用户明确授权目标快照及缺失集合时使用`jjc_ranking_snapshot_repair`管理组件。先冻结原summary与同anchor/tag的原榜BSON，逐目标验证rank/score/locator及来源摘要；只读prepare直接用分类组件并为身份/队列/缓存/源仓储安装写tripwire，不调用query_now_outcome真实刷新服务、get_ranking_kungfu_data或save_ranking_stats。未知集合必须与预期完全一致。

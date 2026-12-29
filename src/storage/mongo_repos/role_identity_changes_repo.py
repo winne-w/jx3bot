@@ -60,6 +60,10 @@ class RoleIdentityChangesRepo:
         database = self._db if self._db is not None else get_db()
         return database[self.COLLECTION]
 
+    async def has_previous_token(self, global_id: str, token: str) -> bool:
+        return bool(await self._col().find_one(
+            {"global_id": global_id, "before.global_role_id": token}, {"_id": 1}))
+
     async def record_change(
         self,
         *,
@@ -109,6 +113,9 @@ class RoleIdentityChangesRepo:
                 "after.role_id": after_snap["role_id"],
             }
 
+        if change_type == "token_rotated":
+            filt.update({"before.global_role_id": before_snap["global_role_id"],
+                         "after.global_role_id": after_snap["global_role_id"]})
         await self._col().update_one(filt, {"$setOnInsert": doc}, upsert=True)
         return doc
 
