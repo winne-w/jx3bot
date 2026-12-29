@@ -2,7 +2,7 @@
 ## Purpose / Big Picture
 同一命令支持单字段和多字段更新，首次仍需完整四项。
 ## Progress
-已确认方案，待验证、实施和发布。
+方案和执行计划均已确认，测试、实施、发布和验收已完成。
 ## Context and Orientation
 基于 #54 的 82d5b0c。复用 jjc_private_ingress、jjc_profile_vault 和 change 的 revision 条件。
 ## Plan of Work
