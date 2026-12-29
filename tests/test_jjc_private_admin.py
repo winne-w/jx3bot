@@ -49,7 +49,7 @@ class AdminMongoTests(_MongoTests):
         self.assertIn("未验证", cmd("启用"))
         col = db.tuilan_rosters
         with patch("src.services.jx3.jjc_private_admin.read_profile", side_effect=ValueError("secret")):
-            self.assertIn("未找到", cmd("配置"))
+            self.assertIn("ticket=", cmd("配置"))
             self.assertNotIn("secret", cmd("检查"))
         with patch("src.services.jx3.jjc_private_admin.read_profile",
                    return_value=SimpleNamespace(version=3, ticket="secret")):

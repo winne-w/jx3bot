@@ -3,6 +3,7 @@ import re
 import time
 
 from src.infra.jjc_account_source import read_profile
+from src.infra.jjc_profile_vault import open_profile, seal
 from src.services.jx3.tuilan_account_service import _settings, read_health
 from src.storage.mongo_repos.jjc_private_admin_repo import change, database, totals
 from src.storage.mongo_repos.tuilan_account_repo import load_roster
@@ -16,11 +17,56 @@ CONFLICT = "状态已变化，请重新查看账号后操作。"
 ID = re.compile("[0-9]{2,32}")
 
 
+def save_message(db, text, legacy=False):
+    invalid = "格式错误，请私聊 /推栏账号配置 02 查看四行模板。"
+    lines = text.replace("\r\n", "\n").split("\n")
+    if len(text) > 16384 or len(lines) != 5 or not ID.fullmatch(lines[0].strip()):
+        return invalid
+    key = lines[0].strip()
+    fields = {}
+    for line in lines[1:]:
+        if not line.isascii() or not line.isprintable():
+            return invalid
+        name, sep, value = line.partition("=")
+        name = name.strip().lower()
+        value = value.strip()
+        if (not sep or not value or name not in ("ticket", "deviceid", "platform", "ua")
+                or name in fields or value.startswith("<")):
+            return invalid
+        fields[name] = value
+    fields["user_agent"] = fields.pop("ua")
+    if legacy and key == "01":
+        return "01 使用原有配置，未修改。"
+    if db is None:
+        db = database()
+    roster = load_roster(db)
+    if not roster or key not in _settings(roster):
+        return f"请先发送 /推栏账号新增 {key}"
+    if _settings(roster)[key]:
+        return "请先禁用该账号再更新配置。"
+    current = roster.get("profiles", {}).get(key, 0)
+    version = max(current, roster.get("versions", {}).get(key, 0)) + 1
+    try:
+        if key in roster.get("sealed", {}) and open_profile(roster, key) == fields:
+            return f"推栏 {key} 配置未变化，版本 {current}。"
+        blob = seal(roster, key, version, fields)
+    except Exception:
+        return "加密存储不可用，未修改配置。请联系运维检查密钥。"
+    ok = change(db, roster, {"$inc": {"revision": 1},
+                             "$set": {"profiles." + key: version, "sealed." + key: blob},
+                             "$unset": {"verified." + key: "", "health." + key: ""}},
+                {"accounts": {"$elemMatch": {"id": key, "enabled": False}}})
+    return f"推栏 {key} 已保存，版本 {version}。授权未验证，账号仍禁用。" if ok else CONFLICT
+
+
 def _profile_status(roster, key):
     version = roster.get("profiles", {}).get(key)
     if type(version) is not int or version < 1:
         return None, False
     try:
+        if key in roster.get("sealed", {}):
+            open_profile(roster, key)
+            return version, roster.get("verified", {}).get(key) == version
         actual = read_profile(key)
     except ValueError:
         return None, False
@@ -77,10 +123,15 @@ def execute(db, action, key, legacy=False):
     if action == "配置":
         if entries[key]:
             return "请先禁用该账号再更新配置。"
+        help_text = (f"仅管理员私聊，QQ 或网关可能保留消息。请一次发送五行：\n"
+                     f"/推栏账号配置 {key}\nticket=<凭据>\ndeviceid=<设备号>\n"
+                     "platform=<平台>\nua=<客户端标识>")
+        if key in roster.get("sealed", {}):
+            return help_text
         try:
             profile = read_profile(key)
         except ValueError:
-            return f"推栏 {key} 未找到可用的服务器配置。请核对受保护文件和权限，勿在 QQ 发送凭据。"
+            return help_text
         current = roster.get("profiles", {}).get(key, 0)
         if profile.version == current:
             return f"推栏 {key} 已绑定版本 {current}，未重复修改。"
