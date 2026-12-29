@@ -70,3 +70,5 @@ class Rotation(unittest.IsolatedAsyncioTestCase):
                 await self.probe(mutate)
         await self.probe(max_logical_calls=4)
         await self.probe(deadline_seconds=0)
+        expired = await self.probe(foreground_deadline=0.0)
+        self.assertEqual((expired["reason"], expired["logical_calls"]), ("deadline", 0))

@@ -30,6 +30,33 @@ class RotationMongo(unittest.IsolatedAsyncioTestCase):
         return await self.repo.replace_sk01_if_unchanged(
             self.before, global_role_id=NEW, observed_at=self.observed_at, evidence_match_id=3)
 
+    async def test_legacy_locator_conflicts_before_write(self):
+        zone, rid = self.before["zone"], self.before["game_role_id"]
+        for fields in ({"zone": zone, "role_id": rid}, {"identity_key": f"game:{zone}:{rid}"}):
+            with self.subTest(fields=fields):
+                other = await self.db.role_identities.insert_one(dict(fields, global_id="999", name="other"))
+                try:
+                    self.assertFalse(await self.rotate())
+                    self.assertEqual(await self.db.role_identities.find_one({"_id": self.before["_id"]}), self.before)
+                    self.assertEqual(await self.db.role_identities_history.count_documents({}), 0)
+                    self.assertEqual(await self.db.role_identity_changes.count_documents({}), 0)
+                finally:
+                    await self.db.role_identities.delete_one({"_id": other.inserted_id})
+
+    async def test_legacy_locator_appearing_during_cas_rolls_back(self):
+        original = type(self.repo)._archive_profile_snapshot
+
+        async def insert_competitor(repo, *args, **kwargs):
+            archived = await original(repo, *args, **kwargs)
+            await self.db.role_identities.insert_one({
+                "zone": self.before["zone"], "role_id": self.before["game_role_id"], "global_id": "999"})
+            return archived
+
+        with patch.object(type(self.repo), "_archive_profile_snapshot", insert_competitor):
+            self.assertFalse(await self.rotate())
+        self.assertEqual(await self.db.role_identities.find_one({"_id": self.before["_id"]}), self.before)
+        self.assertEqual(await self.db.role_identity_changes.count_documents({}), 0)
+
     async def test_two_processes(self):
         import multiprocessing
         ctx = multiprocessing.get_context("spawn")

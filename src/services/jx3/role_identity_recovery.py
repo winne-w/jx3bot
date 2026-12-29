@@ -87,6 +87,7 @@ async def recover_query_ids(
     current_indicator_request: Optional[Dict[str, Any]] = None,
     replay_data: Optional[Dict[str, Any]] = None,
     sk01_season_start: Optional[int] = None,
+    foreground_deadline: Optional[float] = None,
     deadline_seconds: float = 15.0, max_logical_calls: int = 5, publish: bool = False,
 ) -> Dict[str, Any]:
     """Verify by default. Explicit publication is an archived snapshot CAS, never an upsert."""
@@ -163,6 +164,12 @@ async def recover_query_ids(
             return outcome("unresolved", reason="raw_request_observation_expired")
         observed_at = observed.replace(microsecond=(observed.microsecond // 1000) * 1000)
         deadline -= age
+    # The foreground deadline already includes the initial indicator request.
+    # Only the independent recovery budget needs the observation age deducted.
+    if foreground_deadline is not None:
+        deadline = min(deadline, foreground_deadline)
+        if time.monotonic() >= deadline:
+            return outcome("unresolved", reason="deadline")
     try:
         current_request_matches = held_request is None or (
             str(held_request.get("role_id")) == current_id

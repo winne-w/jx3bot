@@ -1273,7 +1273,7 @@ class JjcRankingInspectService:
                         max_logical_calls=4 if held else 5,
                         sk01_season_start=self.season_start_time if rotate else None,
                         replay_fetcher=fetch_replay, history_fetcher=fetch_history, publish=True,
-                        deadline_seconds=min(15.0, self.query_context.remaining()) if self.query_context else 15.0,
+                        foreground_deadline=self.query_context.deadline if self.query_context else None,
                     )
                 if self.query_context is not None:
                     self.query_context.check()

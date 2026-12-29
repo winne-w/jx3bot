@@ -46,6 +46,15 @@ _QUERY_ID_UPDATE_FIELDS = (
 )
 
 
+def _game_role_locators(zone: str, game_role_id: str) -> List[Dict[str, str]]:
+    """Use the same canonical and legacy locators for lookup and ownership checks."""
+    return [
+        {"zone": zone, "game_role_id": game_role_id},
+        {"zone": zone, "role_id": game_role_id},
+        {"identity_key": f"game:{zone}:{game_role_id}"},
+    ]
+
+
 def _snapshot_filter(expected: Dict[str, Any]) -> Dict[str, Any]:
     """Match the observed profile, including the distinction between null and absent."""
     query: Dict[str, Any] = {}
@@ -314,13 +323,7 @@ class RoleIdentityRepo:
         return self._strip_id(doc)
 
     async def find_by_game_role_id(self, zone: str, game_role_id: str) -> Optional[Dict[str, Any]]:
-        doc = await self._col().find_one({
-            "$or": [
-                {"zone": zone, "game_role_id": game_role_id},
-                {"zone": zone, "role_id": game_role_id},
-                {"identity_key": f"game:{zone}:{game_role_id}"},
-            ]
-        })
+        doc = await self._col().find_one({"$or": _game_role_locators(zone, game_role_id)})
         return self._strip_id(doc)
 
     async def find_by_name(self, server: str, name: str) -> List[Dict[str, Any]]:
@@ -911,7 +914,7 @@ class RoleIdentityRepo:
                 {"global_role_id": {"$in": [old, global_role_id]}},
                 {"identity_key": {"$in": ["global:" + old, "global:" + global_role_id]}},
                 {"server": expected["server"], "name": expected["name"]},
-                {"zone": expected["zone"], "game_role_id": expected["game_role_id"]},
+                *_game_role_locators(expected["zone"], expected["game_role_id"]),
             ]}
             if await col.find_one(other, {"_id": 1}):
                 return None
