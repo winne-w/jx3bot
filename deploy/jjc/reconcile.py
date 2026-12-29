@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
+import socket
 import subprocess
 import sys
 
@@ -36,7 +38,8 @@ def service(key):
                 networks=["default"], extra_hosts=["host.docker.internal:host-gateway"],
                 tmpfs=["/tmp:size=96m"], init=True, stop_grace_period="40s",
                 environment={"TZ":"Asia/Shanghai", "http_proxy":LOCAL, "https_proxy":LOCAL,
-                             "no_proxy":"localhost,127.0.0.1", "PYTHONDONTWRITEBYTECODE":"1"},
+                             "no_proxy":"localhost,127.0.0.1", "PYTHONDONTWRITEBYTECODE":"1",
+                             "SAFE_PATHS":"/etc/pool"},
                 volumes=[f"{APP}/{item}:/app/{item}:ro" for item in
                          ("scripts", "src", "config.py", "runtime_config.json", ".jjc-private",
                           "deploy/jjc")] + [
@@ -58,6 +61,17 @@ def bot(code, stdin=None):
         ["docker","exec","-i","-w","/app","jx3bot","python","-B","-c",code], stdin=stdin))
 
 
+def resolve(host):
+    # The subscription resolver listens on the host loopback only.
+    codec = runpy.run_path("/usr/local/sbin/clash-node-dns.py")
+    ident = int.from_bytes(os.urandom(2), "big")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(5)
+        s.connect(("127.0.0.1", 1053))
+        s.send(codec["question"](host, ident))
+        return codec["addresses"](s.recv(4096), ident)
+
+
 def reconcile():
     os.umask(0o077)
     ROOT.mkdir(exist_ok=True)
@@ -74,13 +88,23 @@ print(json.dumps([{p["name"]:p for p in x["proxies"] if p.get("type")=="ss"},x["
     preference = ["日本 03 深港","日本 04 深港","台湾 04 深港","台湾 06 深港"]
     pairs = allocate(keys, [n for n in preference if n in nodes]+list(nodes), old)
     services = {}
+    resolved = {}
     for key,pair in pairs.items():
         services["account-"+key] = service(key)
         folder = ROOT/("account-"+key)
         folder.mkdir(exist_ok=True)
+        selected = [nodes[n].copy() for n in pair]
+        for node in selected:
+            host = node["server"]
+            if dns.get("proxy-server-nameserver-policy", {}).get(host) == ["udp://127.0.0.1:1053"]:
+                if host not in resolved:
+                    resolved[host] = resolve(host)
+                if not resolved[host]:
+                    raise RuntimeError("subscription resolution unavailable")
+                node["server"] = resolved[host][0]
         config = {"mixed-port":7890, "allow-lan":False, "mode":"rule", "log-level":"error",
                   "external-controller":"127.0.0.1:9090", "dns":dns, "ipv6":False,
-                  "proxies":[nodes[n] for n in pair],
+                  "proxies":selected,
                   "proxy-groups":[{"name":"pool","type":"fallback","proxies":pair,
                      "url":"https://www.gstatic.com/generate_204","interval":120,"lazy":False}],
                   "rules":["MATCH,pool"]}
