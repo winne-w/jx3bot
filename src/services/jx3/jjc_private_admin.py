@@ -76,7 +76,8 @@ def save_message(db, text, legacy=False):
                 {"accounts": {"$elemMatch": {"id": key, "enabled": False}}})
     if not ok:
         return CONFLICT
-    if roster.get("independent") and roster.get("resume", {}).get(key):
+    if ("ticket" in fields and previous and fields["ticket"] != previous["ticket"]
+            and roster.get("independent") and roster.get("resume", {}).get(key)):
         from src.services.jx3.jjc_account_runtime import check
         updated = load_roster(db)
         if updated["profiles"][key] == version and updated.get("resume", {}).get(key):

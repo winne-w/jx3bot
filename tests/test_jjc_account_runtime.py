@@ -17,6 +17,7 @@ class Guards(unittest.TestCase):
             self.assertFalse(rt.accepted(data))
         self.assertEqual(rt.failure({"code": 403, "msg": "ticket expired"}), "forbidden")
         self.assertEqual(rt.failure({"code": 429}), "rate_limited")
+        self.assertEqual(rt.failure({"status_code": 401}), "manual_required")
         self.assertEqual(rt.failure({"msg": "ticket expired"}), "expired")
 
 
@@ -42,11 +43,18 @@ class Runtime(_MongoTests):
             rt.record_failure(db, original, "02", "expired")
             self.assertEqual(rt.eligible(col.find_one()), ["01"])
             self.assertFalse(db.jjc_sync_state.find_one()["paused"])
+            with patch.object(rt, "send_alert", new=AsyncMock(return_value=False)) as send:
+                asyncio.run(rt.notify(db, col.find_one()))
+                asyncio.run(rt.notify(db, col.find_one()))
+                send.assert_awaited_once()
+                self.assertNotIn("fake", str(send.await_args))
+                self.assertIn("发送失败", execute(db, "查看", "02"))
             self.assertIn("恢复", save_message(db, "02\nticket=updated"))
             self.assertEqual(rt.eligible(col.find_one()), ["01", "02"])
             rt.record_failure(db, original, "02", "expired")
             self.assertEqual(rt.eligible(col.find_one()), ["01", "02"])
-            execute(db, "禁用", "02")
+            rt.record_failure(db, col.find_one(), "02", "expired")
+            self.assertIn("取消", execute(db, "禁用", "02"))
             save_message(db, "02\nticket=new")
             self.assertEqual(rt.eligible(col.find_one()), ["01"])
             probe.return_value = "network_error"
@@ -70,6 +78,13 @@ class Runtime(_MongoTests):
                                    for i in range(2)))
         self.assertEqual(len(set(seen)), 2)
         self.assertIn("fake:ticket==", seen)
+        from src.utils import tuilan_request as util
+        profile = vault.open_profile(db.tuilan_rosters.find_one(), "02")
+        with patch.object(util.cfg, "TICKET", "global-test", create=True):
+            headers, _ = util.build_tuilan_request({}, profile=profile)
+            self.assertEqual(headers["token"], profile["ticket"])
+            self.assertEqual(headers["User-Agent"], profile["user_agent"])
+            self.assertNotIn("Cookie", headers)
 
 
 del _MongoTests

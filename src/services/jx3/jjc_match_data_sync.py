@@ -1114,7 +1114,7 @@ class JjcMatchDataSyncService:
     ) -> None:
         from src.utils.tuilan_request import account_request
         binding = account_request.get()
-        if binding is None or binding.stop not in ("expired", "changed", "network_error"):
+        if binding is None or not binding.stop:
             await self._repo.set_paused(True, reason)
         await self._release_role_interrupted(
             identity_key=identity_key,

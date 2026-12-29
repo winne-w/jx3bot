@@ -47,12 +47,14 @@ def failure(data):
         return "rate_limited"
     if "403" in codes or status == "forbidden":
         return "forbidden"
-    if status == "expired" or "401" in codes or any(
+    if status == "expired" or any(
             k in text for k in ("token expired", "token过期", "登录已过期", "请重新登录")):
         return "expired"
+    if "401" in codes:
+        return "manual_required"
     if "network_error" in text or status == "network_error" or data.get("status_code"):
         return "network_error"
-    if any(k in text for k in ("token", "ticket", "登录", "鉴权", "未授权")):
+    if "-700" in codes or any(k in text for k in ("token", "ticket", "登录", "鉴权", "未授权")):
         return "manual_required"
     return None
 
@@ -111,8 +113,10 @@ def eligible(doc):
 def record_failure(db, doc, key, status):
     version = doc["profiles"][key]
     if status in ("forbidden", "rate_limited", "manual_required"):
-        db.jjc_sync_state.update_one({"key": "global", "paused": False}, {"$set": {
-            "paused": True, "reason": "推栏 " + key + " " + LABELS[status], "updated_at": time.time()}})
+        state = db.jjc_sync_state
+        state.update_one({"key": "global"}, {"$setOnInsert": {"paused": False}}, upsert=True)
+        state.update_one({"key": "global", "paused": False}, {"$set": {
+            "paused": True, "reason": "推栏 " + key + " " + status, "updated_at": time.time()}})
     match = {"_id": "main", "profiles." + key: version,
              "accounts": {"$elemMatch": {"id": key, "enabled": True}}}
     fields = {"health." + key: {"version": version, "heartbeat": time.time(),
@@ -194,6 +198,11 @@ class Session:
             "accounts": {"$elemMatch": {"id": key, "enabled": True}}}, update)
 
 
+async def send_alert(message):
+    from src.plugins.status_monitor import _send_admin_qq_alert
+    return await _send_admin_qq_alert(message)
+
+
 async def notify(db, doc):
     for key, event in doc.get("pending", {}).items():
         if not await asyncio.to_thread(db.tuilan_rosters.find_one_and_update,
@@ -201,9 +210,8 @@ async def notify(db, doc):
                 {"$unset": {"pending." + key: ""}}, projection={"_id": 1}):
             continue
         try:
-            from src.plugins.status_monitor import _send_admin_qq_alert
             message = f"推栏 {key} · 版本 {event['version']} · {LABELS[event['status']]}。请私聊 /推栏账号查看 {key}"
-            sent = await _send_admin_qq_alert(message)
+            sent = await send_alert(message)
         except Exception:
             sent = False
         await asyncio.to_thread(db.tuilan_rosters.update_one, {"_id": "main"},
@@ -211,9 +219,11 @@ async def notify(db, doc):
 
 
 async def dispatch(tick, *, mode, worker_id):
-    db = database()
+    db = await asyncio.to_thread(database)
     doc = await asyncio.to_thread(load_roster, db)
-    if not doc or not doc.get("independent"):
+    if not doc:
+        return {"idle": True}
+    if not doc.get("independent"):
         return await tick(mode=mode, worker_id=worker_id)
     await notify(db, doc)
     keys = eligible(doc)
