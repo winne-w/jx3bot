@@ -640,7 +640,11 @@ class JjcMatchDataSyncService:
                     summary["stopped_reason"] = "max_roles_reached"
                     break
 
-                tick = await self.worker_tick(mode=mode, worker_id=wid)
+                if wid.startswith("bot:"):
+                    from src.services.jx3.jjc_account_runtime import dispatch
+                    tick = await dispatch(self.worker_tick, mode=mode, worker_id=wid)
+                else:
+                    tick = await self.worker_tick(mode=mode, worker_id=wid)
                 summary["recovered_leases"] += tick.get("recovered_leases", 0)
 
                 if tick.get("processed"):
@@ -1108,7 +1112,10 @@ class JjcMatchDataSyncService:
         lease_owner: Optional[str] = None,
         identity_id: Optional[Any] = None,
     ) -> None:
-        await self._repo.set_paused(True, reason)
+        from src.utils.tuilan_request import account_request
+        binding = account_request.get()
+        if binding is None or binding.stop not in ("expired", "changed", "network_error"):
+            await self._repo.set_paused(True, reason)
         await self._release_role_interrupted(
             identity_key=identity_key,
             identity_id=identity_id,

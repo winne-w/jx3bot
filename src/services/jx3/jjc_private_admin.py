@@ -36,11 +36,11 @@ def save_message(db, text, legacy=False):
         fields[name] = value
     if "ua" in fields:
         fields["user_agent"] = fields.pop("ua")
-    if legacy and key == "01":
-        return "01 使用原有配置，未修改。"
     if db is None:
         db = database()
     roster = load_roster(db)
+    if legacy and key == "01" and not (roster or {}).get("independent"):
+        return "01 使用原有配置，未修改。"
     if not roster or key not in _settings(roster):
         return f"请先发送 /推栏账号新增 {key}"
     if _settings(roster)[key]:
@@ -74,7 +74,14 @@ def save_message(db, text, legacy=False):
                              "$set": {"profiles." + key: version, "sealed." + key: blob},
                              "$unset": {"verified." + key: "", "health." + key: ""}},
                 {"accounts": {"$elemMatch": {"id": key, "enabled": False}}})
-    return f"推栏 {key} 已保存，版本 {version}。授权未验证，账号仍禁用。" if ok else CONFLICT
+    if not ok:
+        return CONFLICT
+    if roster.get("independent") and roster.get("resume", {}).get(key):
+        from src.services.jx3.jjc_account_runtime import check
+        updated = load_roster(db)
+        if updated["profiles"][key] == version and updated.get("resume", {}).get(key):
+            return f"推栏 {key} 已保存。" + check(db, updated, key)
+    return f"推栏 {key} 已保存，版本 {version}。授权未验证，账号仍禁用。"
 
 
 def _profile_status(roster, key):
@@ -130,14 +137,24 @@ def execute(db, action, key, legacy=False):
         return f"已新增推栏 {key}，默认禁用。请发送 /推栏账号配置 {key}" if ok else CONFLICT
     if key not in entries:
         return "该账号不存在。"
-    if key == "01" and legacy:
+    if key == "01" and legacy and not roster.get("independent"):
         return "01 使用原有单账号同步配置。此处不能改动旧消费者，授权有效性未知。"
     if action in ("查看", "检查"):
+        if action == "检查" and roster.get("independent"):
+            from src.services.jx3.jjc_account_runtime import check
+            return f"推栏 {key} · " + check(db, roster, key)
         version, verified = _profile_status(roster, key)
         state = "清单已启用" if entries[key] else "已禁用"
         profile = f"配置完整，版本 {version}" if version else "未绑定有效配置"
         auth = "授权已验证" if verified else "授权未验证"
-        return f"推栏 {key} · {state}\n{profile} · {auth}"
+        health = roster.get("health", {}).get(key, {})
+        detail = LABELS.get(health.get("status"), "")
+        if roster.get("resume", {}).get(key):
+            detail = "授权暂停，换票验证后可恢复"
+        delivery = roster.get("delivery", {}).get(key, {})
+        if delivery.get("sent") is False and delivery.get("version") == version:
+            detail += " · 私聊告警发送失败"
+        return f"推栏 {key} · {state}\n{profile} · {auth}" + ("\n" + detail if detail else "")
     if action == "配置":
         if entries[key]:
             return "请先禁用该账号再更新配置。"
@@ -162,6 +179,10 @@ def execute(db, action, key, legacy=False):
         return (f"推栏 {key} 已绑定版本 {profile.version}，配置完整，授权未验证。"
                 "账号仍为禁用状态。") if ok else CONFLICT
     enable = action == "启用"
+    if not enable and roster.get("resume", {}).get(key):
+        ok = change(db, roster, {"$inc": {"revision": 1}, "$unset": {
+            "resume." + key: "", "verified." + key: "", "health." + key: ""}})
+        return "已手动禁用，取消自动恢复。" if ok else CONFLICT
     if entries[key] == enable:
         return "清单已启用。" if enable else "已禁用。"
     conditions = {}
