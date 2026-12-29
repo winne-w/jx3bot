@@ -7,7 +7,7 @@
 - [x] 核对项目规则、生产 R3 清单版本 1、适配器和主线。
 - [x] 用户确认八条命令方案与上线后 PR。
 - [x] 计划已确认。管理员私聊直接绑定服务器配置，移除 Windows 托盘。已补回归测试并实现命令。
-- [ ] 隔离冒烟、灰度、创建 PR。
+- [x] 隔离冒烟、灰度与生产验收完成，验收后提交增量 PR。
 
 ## Surprises & Discoveries
 PR #52 尚未合入，分支基于其提交 bb1949b。生产 01 legacy、02 disabled，无独立授权提供方。openspec/AGENTS.md 缺失，按 PROJECT_CONTEXT.md 和 docs/PLANS.md 执行。
