@@ -8,5 +8,8 @@
 ## 已执行
 Python 3.9.25 和 3.13.2 各运行 144 项通过。模块为 tests.test_tuilan_monitor_api、tests.test_tuilan_account_health、tests.test_jjc_sync_worker_queue、tests.test_jjc_sync_worker_runtime、tests.test_jjc_match_data_sync、tests.test_jjc_sync_cli。CLI 参数拒绝用例预期输出 argparse 错误。Windows PowerShell 5.1 -SelfTest 通过。独立的账号切换、出口和同步性能测试仍待实施。
 
-## 双账号请求配置回归（待执行）
+## 多账号请求配置回归（待执行）
 仅用虚构值和本地假服务。两个账号交错执行，分别覆盖不同 UA 和相同 UA，验证字段来源、重试版本与前台隔离。逐项删除必需字段或模拟绑定不符，断言该账号零外呼。模拟热更新、过期响应、已撤销旧版及 403，断言无混用、无错误恢复。检查 API、日志、异常、告警和 Agent 输出不含敏感测试标记。
+
+## 清单变更验收
+覆盖未配置、显式空清单、单账号、2→3→4→5、乱序、间断 ID、重复 ID、路径注入、权限过滤及无效版本。测试新增禁用、启用、停用、移除、迟到响应及回退。核对托盘按钮与账号一一对应，旧菜单事件不得打开其他实例。增减无需重发程序，不能放大总并发。测试使用假数据。

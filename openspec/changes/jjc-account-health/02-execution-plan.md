@@ -1,4 +1,4 @@
-# 双账号执行计划
+# 多账号执行计划
 
 ## Purpose / Big Picture
 让运维人员看见哪一账号需要处理，降低失效停工并验证实际同步吞吐。
@@ -10,7 +10,7 @@
 - [ ] TDD、实现、双版本测试、评审、灰度、验收归档。
 
 ## Surprises & Discoveries
-仓库未附 openspec/AGENTS.md，遵循 PROJECT_CONTEXT.md 和 docs/PLANS.md。主工作目录有未提交变更，不覆盖。未确认官方 App 授权更新接口。不能假定两个进程比历史四个更快。
+仓库未附 openspec/AGENTS.md，遵循 PROJECT_CONTEXT.md 和 docs/PLANS.md。主工作目录有未提交变更，不覆盖。未确认官方 App 授权更新接口。不能假定增加配置账号数就能提升吞吐。
 
 ## Decision Log
 2026-12-28 采用同仓服务端、独立 Windows 工具与外部 Mihomo。先只读建立线上基线，隔离账号与性能实验分开验收。无有效授权时禁止启用新消费者。
@@ -25,7 +25,7 @@
 1. 测试先行。主执行者先补 tests/test_tuilan_account_health.py、tests/test_jjc_sync_worker_queue.py 与 Agent 伪适配测试。存储和桌面界面可独立开发，统一由主执行者整合。外部调用先用假服务。
 2. 新增 src/storage/mongo_repos/tuilan_account_repo.py 与 src/services/jx3/tuilan_account_service.py，实现版本条件写、独立暂停与心跳。src/api/routers/tuilan_accounts.py 提供受限 GET 状态、POST 心跳。独立管理员更新路径验证后启用。src/utils/tuilan_auth_alert.py 按账号去重。
 3. 改 scripts/jjc_sync.py、jjc_match_data_sync.py 和 src/utils/tuilan_request.py，注入专用客户端，覆盖历史、详情、身份查询和重试。保留旧路径、手动全局暂停和前台，增加耗时与请求计数。验证连接复用的实际收益。
-4. 独立 Windows 工具以托盘展示双账号，验证本机 MuMu 官方管理能力及映射，只在明确绑定后打开实例，断网退避。更新 PROJECT_CONTEXT.md、运行手册与无敏感信息的配置样例。
+4. 独立 Windows 工具以托盘展示多账号，验证本机 MuMu 官方管理能力及映射，只在明确绑定后打开实例，断网退避。更新 PROJECT_CONTEXT.md、运行手册与无敏感信息的配置样例。
 5. 按 03-test-plan.md 回归，记录 04-review.md、05-acceptance.md。精确对比线上源码与发布候选，备份并验证恢复。先发布关闭开关版本，单账号替换一个旧消费者，验证后逐个迁移，保留唯一 dispatcher。防止旧新消费者叠加。完成后合并 delta 并归档。
 
 ## Concrete Steps
@@ -36,11 +36,17 @@
 
 ## 2026-12-28 监控灰度
 - [x] 只读基线、权限状态分类、受限 API 离线测试、独立监控 CLI、Windows 托盘与心跳。见 03 至 05 记录。
-- [ ] 独立凭据更新和 Worker、出口映射、双账号联调、性能验收待完成。
+- [ ] 独立凭据更新和 Worker、出口映射、多账号联调、性能验收待完成。
 - 决策：按用户调整，01 为线上原有配置，02 为待接入账号。仅一台本地 MuMu 实例。未发现可核验的官方授权更新渠道。先通过本机固定运维命令部署观察功能，未发布 API 路由，也未替换主进程。
 
-## 2026-12-29 双账号配置修订（待实施）
+## 2026-12-29 多账号配置修订（待实施）
 - [ ] 先用虚构数据补齐 03-test-plan.md 的并发、缺项、版本切换和日志测试。
 - [ ] 核对服务方允许的客户端类型和授权更新渠道。未确认时保持待授权，禁止使用聊天中披露的凭据。
 - [ ] 审查 src/utils/tuilan_request.py 中的共享默认值，以及前台、心法、排名证据三个调用方。按 01-solution.md 隔离后台配置，验证旧入口行为不变。
 - [ ] 验收以完整配置版本为单位。任一账号缺项、版本混用或泄露敏感值均阻止该版本发布。
+
+## 2026-12-29 多账号清单修订（待确认）
+- [ ] 测试先覆盖 0、1、2、3、4、5 个账号、顺序调整、重复 ID、无效清单和旧版兼容。
+- [ ] src/services/jx3/tuilan_account_service.py 的 snapshot、report 和 read_health 共用同一清单快照；src/storage/mongo_repos/tuilan_account_repo.py 仅查已授权 ID，禁用后拒绝迟到写入。
+- [ ] scripts/jjc_health.py 和 src/api/routers/tuilan_accounts.py 保持一致，tools/jjc-agent/Monitor.ps1 去掉固定数量校验和静态菜单，按 ID 更新状态和操作。
+- [ ] 先验证旧服务端与新托盘，再灰度服务端。用模拟配置验证 2→3→4→停用 02，核对现有任务、配置版本和总并发不变。生产维持首批规模。
