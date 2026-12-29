@@ -125,3 +125,54 @@ body {
     .site-nav { margin: 0 -4px; }
     .page > .page-title-region { min-height: 124px; padding: 18px; border-radius: 22px; }
 }
+
+@media (min-width: 701px) {
+    /* Invisible absolute descriptions also contribute to the scrollable width. */
+    #match-modal .talent-chip::after,
+    #match-detail-modal [data-detail-item]::after,
+    .detail-kungfu-wrap::after { content: none; }
+
+    .jjc-tooltip {
+        position: fixed;
+        top: 0;
+        left: 0;
+        z-index: 3000;
+        pointer-events: none;
+        width: max-content;
+        max-width: min(320px, 90vw);
+        overflow-wrap: anywhere;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: rgba(30, 41, 59, .96);
+        color: white;
+        font-size: .84rem;
+        line-height: 1.55;
+        box-shadow: 0 6px 16px rgba(15, 23, 42, .18);
+    }
+
+    .modal-overlay:not(.mobile-role) .modal-card {
+        min-width: 0;
+        padding-top: 0;
+        overflow-wrap: anywhere;
+        overscroll-behavior: contain;
+    }
+    .modal-overlay:not(.mobile-role) .modal-header {
+        position: sticky;
+        top: 0;
+        z-index: 12;
+        padding: 18px 0 14px;
+        margin-bottom: 14px;
+        background: var(--jx3-surface);
+        border-bottom: 1px solid var(--stroke, #e2e8f0);
+    }
+    .modal-close { flex-shrink: 0; }
+    .match-detail-body { overflow-wrap: anywhere; overscroll-behavior: contain; }
+    .team-title-row, .match-list-toolbar, .role-overview-toolbar { flex-wrap: wrap; }
+    .ranking-row > span, .ranking-name-btn, .ranking-match-time, .ranking-match-team-icons {
+        min-width: 0;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        white-space: normal;
+    }
+    .ranking-list-toolbar { flex-wrap: wrap; }
+}
