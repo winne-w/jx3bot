@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +44,15 @@ class ProfileMongoTests(_MongoTests):
             data = vault.open_profile(doc, "02")
             self.assertEqual((data["ticket"],data["deviceid"],data["user_agent"]),
                              ("fake:ticket==","fake/device==","Test Agent/1.2"))
+            child = """from pathlib import Path
+import sys
+from src.infra import jjc_profile_vault as vault
+vault.ROOT = Path(sys.argv[1])
+record = {'profiles': {'02': 1}, 'sealed': {'02': sys.stdin.buffer.read()}}
+assert vault.open_profile(record, '02')['ticket'] == 'fake:ticket=='
+"""
+            subprocess.run([sys.executable, "-B", "-c", child, str(vault.ROOT)],
+                           input=doc["sealed"]["02"], check=True, timeout=20)
             self.assertIn("完整", execute(db, "检查", "02"))
             self.assertIn("未验证", execute(db, "启用", "02"))
             self.assertIn("未变化", save_message(db, FORM))

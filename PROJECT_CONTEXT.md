@@ -304,4 +304,4 @@ V2 bootstrap支持显式`omit_statistics=true`省略重复统计；旧contract=2
 监控读取 tuilan_rosters/main，未配置时保留 01、02 兼容视图。脚本支持动态 ID，运维方法见 docs/references/runbook.md。此版本只改变监控范围，不改变原有登录、出口、同步 Worker 或全局暂停规则。多账号实际同步未验收。
 
 ## 推栏私聊账号管理（2026-12-29）
-src/plugins/jjc_private_admin.py 接收 OneBot V11 私聊及 QQ 官方 C2C，按适配器校验管理身份。src/services/jx3/jjc_private_admin.py 处理清单变更。src/infra/jjc_account_source.py 限定服务器配置来源。无需 Windows 常驻进程，现有同步消费者仍沿用原单账号。详见 jjc-private-admin 变更和运行手册。
+src/plugins/jjc_private_admin.py 接收 OneBot V11 私聊及 QQ 官方 C2C，按适配器校验管理身份。src/infra/jjc_private_ingress.py 在常规事件日志前拦截配置正文。src/services/jx3/jjc_private_admin.py 只允许管理员为已登记且禁用的独立账号直接保存配置。src/infra/jjc_profile_vault.py 使用持久化密钥加密后写入 MongoDB，兼容原有服务器文件读取。无需 Windows 常驻进程，现有同步消费者仍沿用原单账号。详见运行手册。

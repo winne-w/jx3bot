@@ -5,8 +5,8 @@
 
 ## Progress
 - [x] 用户确认私聊直接配置方案，已定位两个适配器事件日志早于预处理器。
-- [ ] 确认执行计划后先测试再开发。
-- [ ] 双 Python、真实临时 Mongo、隔离适配器、评审与上线，验收归档。
+- [x] 确认执行计划后先测试再开发。
+- [x] 双 Python、真实临时 Mongo、隔离适配器、评审与上线，验收归档。
 
 ## Surprises & Discoveries
 生产运行容器已安装 cryptography 46.0.7，两个 WSL 测试环境未安装。/app 为宿主持久挂载，仅 /public 静态映射。PR #53 尚未合并，基于 b9e1a17 增量交付。
@@ -15,7 +15,7 @@
 使用独立、自动建立的受限密钥，使用成熟库的认证加密，密文绑定账号和版本。Mongo 按版本原子更新，失败不覆盖当前值。只允许已登记并禁用的独立账号。旧 01 及通用修改配置命令保持兼容。上线前先部署日志保护，检查失败则关闭新入口。
 
 ## Outcomes & Retrospective
-待记录实际版本、测试结果、平台外部留存边界和发布结果。
+2fb4954 已上线，双版本各 161 项通过，详见 05-acceptance.md。
 
 ## Context and Orientation
 入口为 src/plugins/jjc_private_admin.py，授权为 src/infra/jjc_private_access.py，业务为 src/services/jx3/jjc_private_admin.py，存储为 src/storage/mongo_repos/jjc_private_admin_repo.py。受保护文件读取在 src/infra/jjc_account_source.py。旧版只存 profiles 版本，必须兼容。
