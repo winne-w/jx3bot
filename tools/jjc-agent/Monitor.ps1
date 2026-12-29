@@ -7,12 +7,14 @@ $labels = @{
     idle='空闲'; disabled='已禁用'; unknown='未知'; legacy='原有同步配置'
 }
 function Format-HealthSummary($Data) {
-    if ($Data.accounts.Count -ne 2 -or !$labels.ContainsKey([string]$Data.global)) { throw 'Invalid state' }
+    if ($Data.accounts -isnot [array] -or !$labels.ContainsKey([string]$Data.global)) { throw 'Invalid state' }
     $lines = @("同步 $($labels[$Data.global])  ·  $([int]$Data.workers) 个 Worker 有心跳")
-    foreach ($id in '01','02') {
-        $row = @($Data.accounts | Where-Object account -eq $id)
-        if ($row.Count -ne 1 -or !$labels.ContainsKey([string]$row[0].status)) { throw 'Invalid account' }
-        $lines += "推栏$id  $($labels[$row[0].status])"
+    $seen = @{}
+    foreach ($row in $Data.accounts) {
+        $id = $row.account
+        if ($id -isnot [string] -or $id -notmatch '\A[0-9]{2,32}\z' -or $seen.ContainsKey($id) -or !$labels.ContainsKey([string]$row.status)) { throw 'Invalid account' }
+        $seen[$id] = $true
+        $lines += "推栏$id  $($labels[$row.status])"
     }
     $lines -join [Environment]::NewLine
 }
@@ -29,7 +31,11 @@ function Read-JjcHealth {
     return ($reply | Select-Object -Last 1 | ConvertFrom-Json)
 }
 if ($SelfTest) {
-    $rows = foreach ($id in '01','02') { @{account=$id;status='unconfigured'} }
+    foreach ($n in 0..5) {
+        $rows = @(for ($i=1; $i -le $n; $i++) { @{account=('{0:D2}' -f $i);status='unconfigured'} })
+        $text = Format-HealthSummary @{global='ready';workers=4;accounts=$rows}
+        if (($text -split [Environment]::NewLine).Count -ne ($n+1)) { throw 'Unexpected count' }
+    }
     $text = Format-HealthSummary @{global='forbidden';workers=4;accounts=$rows}
     if ($text -notmatch '拒绝访问' -or $text -match '过期') { throw 'Misclassified' }
     $rows[1].account='01'
@@ -46,14 +52,23 @@ $tray.Text = 'JX3Bot 竞技同步'
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $summary = $menu.Items.Add('正在连接')
 $summary.Enabled = $false
-foreach ($id in '01','02') {
-    $item = $menu.Items.Add("打开推栏$id")
-    $item.Tag = Join-Path $PSScriptRoot "MuMu-$id.lnk"
-    $item.Enabled = Test-Path -LiteralPath $item.Tag -PathType Leaf
-    $item.add_Click({
-        param($sender,$eventArgs)
-        if (Test-Path -LiteralPath $sender.Tag -PathType Leaf) { Start-Process -FilePath $sender.Tag -WindowStyle Normal }
-    })
+function Sync-JjcMenu($rows) {
+    while ($menu.Items.Count -gt 2) {
+        $old = $menu.Items[1]
+        $menu.Items.RemoveAt(1)
+        $old.Dispose()
+    }
+    foreach ($row in $rows) {
+        $id = $row.account
+        $item = [System.Windows.Forms.ToolStripMenuItem]::new("打开推栏$id")
+        $menu.Items.Insert($menu.Items.Count - 1, $item)
+        $item.Tag = Join-Path $PSScriptRoot "MuMu-$id.lnk"
+        $item.Enabled = $row.status -ne 'disabled' -and (Test-Path -LiteralPath $item.Tag -PathType Leaf)
+        $item.add_Click({
+            param($sender,$eventArgs)
+            if (Test-Path -LiteralPath $sender.Tag -PathType Leaf) { Start-Process -FilePath $sender.Tag -WindowStyle Normal }
+        })
+    }
 }
 $menu.Items.Add('退出').add_Click({[Windows.Forms.Application]::ExitThread()})
 $tray.ContextMenuStrip = $menu
@@ -74,7 +89,11 @@ function Update-JjcTray {
     try {
         $result = $script:reader.EndInvoke($script:pending)
         $value = Format-HealthSummary $result[0]
-    } catch { $value = '监控连接失败，账号状态未知' }
+        if ($summary.Text -ne $value) { Sync-JjcMenu $result[0].accounts }
+    } catch {
+        Sync-JjcMenu @()
+        $value = '监控连接失败，账号状态未知'
+    }
     finally {
         $script:reader.Dispose()
         $script:pending = $null

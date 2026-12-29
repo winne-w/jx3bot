@@ -50,3 +50,7 @@
 - [ ] src/services/jx3/tuilan_account_service.py 的 snapshot、report 和 read_health 共用同一清单快照；src/storage/mongo_repos/tuilan_account_repo.py 仅查已授权 ID，禁用后拒绝迟到写入。
 - [ ] scripts/jjc_health.py 和 src/api/routers/tuilan_accounts.py 保持一致，tools/jjc-agent/Monitor.ps1 去掉固定数量校验和静态菜单，按 ID 更新状态和操作。
 - [ ] 先验证旧服务端与新托盘，再灰度服务端。用模拟配置验证 2→3→4→停用 02，核对现有任务、配置版本和总并发不变。生产维持首批规模。
+
+## 2026-12-29 实施记录
+用户已确认动态清单修订。已完成监控清单、按版本原子更新、CLI、单 Agent 授权过滤、动态托盘、真实 Mongo 并发测试。配置集合使用 tuilan_rosters/main，嵌入按 ID 隔离的 health 字段，避免停用与状态上报跨文档竞争。未配置时保留旧查询。权限过滤限定展示，不能用于变更账号授权。
+仍待核实合法授权交付与独立网络配置，未启动多账号消费者，未验收真实多账号提速。

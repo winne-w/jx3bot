@@ -520,3 +520,12 @@ curl -X POST "https://qike.rickchen.cn/jx3bot/api/jjc/ranking-stats/synced-role-
 在受信任的本机运维工作树中用 Windows PowerShell 执行 tools/jjc-agent/Monitor.ps1 -SelfTest。-Once 会发送一次心跳。-LocalOps 启用本地托盘每 30 秒通过已配置的 WSL Ubuntu 运维入口执行固定监控命令，右键退出。此模式继承操作员权限，不分发、不配置自启。可选的 MuMu-01.lnk 与 MuMu-02.lnk 须由操作员在脚本同目录绑定到已核验的不同实例，缺失时按钮禁用。所有凭据、快捷方式均不入库。
 
 独立客户端模式需先配置受限 TLS 反向代理、JJC_HEALTH_URL（以 /api/jjc/accounts 结尾）与独立随机 JJC_HEALTH_KEY（至少 32 位 ASCII），未配置时禁止对外开放。监控按最近 120 秒计算 full 心跳，300 秒内收到 Windows 心跳视为在线。遇 403 核实权限，禁止自动切账号。检查账号状态时不要输出上游原始错误或票据。
+
+## 动态监控清单
+在服务器容器 /app 内执行 python -m scripts.jjc_health 查看 revision 和状态。管理员通过标准输入向 python -m scripts.jjc_health --apply-roster 提交整个 JSON 清单，使用当前 revision 加一，每次发布后读回核对。跨版本冲突应重新读取，不可盲重试。例子以 revision 1 已存在为前提。
+
+    {"revision":2,"accounts":[{"id":"01","enabled":true},{"id":"02","enabled":false},{"id":"03","enabled":false}]}
+
+ID 仅接受 2 至 32 个 ASCII 数字。新增一律先禁用，缺省 enabled 为 false。停用保留 ID，移除后 ID 退役不可复用。空列表清空展示并退役当前清单所有 ID，不可用作暂停。回退优先禁用新增项，以新 revision 提交。清单仅管理监控，不能停止旧消费者。禁止填写票据、设备号、UA 或密码。未配置时使用历史 01 和 02。单账号的 legacy 只表示现有配置存在。
+
+先部署新版托盘，确认 -SelfTest 和 -Once 通过。LocalOps 仅限已有运维权限的本机，按清单自动刷新。HTTPS 可选路径按 JJC_HEALTH_IDS 逗号列表授权，缺省仅 01,02。每次发布核对服务端心跳和原队列状态。不得用未授权的登录资料做测试。

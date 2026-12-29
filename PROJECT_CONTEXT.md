@@ -299,3 +299,6 @@ V2 bootstrap支持显式`omit_statistics=true`省略重复统计；旧contract=2
 ## 竞技同步健康监控灰度（2026-12-28）
 
 见 openspec/changes/jjc-account-health。生产已部署独立命令 python -m scripts.jjc_health，默认仅读，--heartbeat 仅更新 tuilan_agent_health/windows。01 legacy 表示旧配置存在，不代表鉴权成功。02 unconfigured 表示未接入。全局状态与 Worker 心跳独立判读。同步仍沿用原有单账号模式。HTTPS 路由未上线。
+
+## 动态账号监控（2026-12-29）
+监控读取 tuilan_rosters/main，未配置时保留 01、02 兼容视图。脚本与托盘支持动态 ID，运维方法见 docs/references/runbook.md。此版本只改变监控范围，不改变原有登录、出口、同步 Worker 或全局暂停规则。多账号实际同步未验收。

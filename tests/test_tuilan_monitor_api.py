@@ -33,6 +33,7 @@ class MonitorApiTests(unittest.TestCase):
     @patch("pymongo.MongoClient")
     def test_no_secret_or_mutation(self, client):
         db = client.return_value.__enter__.return_value.get_default_database.return_value
+        db.tuilan_rosters.find_one.return_value = None
         db.jjc_sync_state.find_one.return_value = {"paused": True, "reason": "403 hidden"}
         db.tuilan_accounts.find.return_value = []
         db.jjc_sync_workers.count_documents.return_value = 4

@@ -24,8 +24,10 @@ def _serve(response, authorization, heartbeat):
         from pymongo import MongoClient
         with MongoClient(config.MONGO_URI, serverSelectionTimeoutMS=2500,
                          socketTimeoutMS=3000) as client:
+            allowed = set(os.environ.get("JJC_HEALTH_IDS", "01,02").split(","))
             return success_response(read_health(client.get_default_database(), heartbeat,
-                                                legacy=bool(getattr(config, "TICKET", None))))
+                                                legacy=bool(getattr(config, "TICKET", None)),
+                                                allowed=allowed))
     except Exception:
         raise HTTPException(status_code=503, detail="health unavailable") from None
 
