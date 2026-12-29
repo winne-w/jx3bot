@@ -66,9 +66,9 @@ d=pymongo.MongoClient(config.MONGO_URI,serverSelectionTimeoutMS=3000).get_defaul
 assert d and d.get("independent")
 print(json.dumps([a["id"] for a in d["accounts"] if a["id"] in d.get("sealed",{}) and re.fullmatch("[0-9]{2,32}",a["id"])]))""")
     with open("/etc/clash/config.yaml") as f:
-        nodes = bot("""import yaml,json,sys
+        nodes, dns = bot("""import yaml,json,sys
 x=yaml.safe_load(sys.stdin)
-print(json.dumps({p["name"]:p for p in x["proxies"] if p.get("type")=="ss"}))""", f)
+print(json.dumps([{p["name"]:p for p in x["proxies"] if p.get("type")=="ss"},x["dns"]]))""", f)
     state = ROOT/"bindings.json"
     old = json.loads(state.read_text()) if state.exists() else {}
     preference = ["日本 03 深港","日本 04 深港","台湾 04 深港","台湾 06 深港"]
@@ -79,7 +79,7 @@ print(json.dumps({p["name"]:p for p in x["proxies"] if p.get("type")=="ss"}))"""
         folder = ROOT/("account-"+key)
         folder.mkdir(exist_ok=True)
         config = {"mixed-port":7890, "allow-lan":False, "mode":"rule", "log-level":"error",
-                  "external-controller":"127.0.0.1:9090",
+                  "external-controller":"127.0.0.1:9090", "dns":dns, "ipv6":False,
                   "proxies":[nodes[n] for n in pair],
                   "proxy-groups":[{"name":"pool","type":"fallback","proxies":pair,
                      "url":"https://www.gstatic.com/generate_204","interval":120,"lazy":False}],
