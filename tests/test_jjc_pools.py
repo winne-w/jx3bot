@@ -17,6 +17,8 @@ class Pools(unittest.TestCase):
                 self.assertEqual(pairs["01"], ["a","b"])
 
     def test_exhaustion(self):
+        self.assertEqual(allocate(["01","02"],list("abcde"),{"01":["a","b"]},{"d","e"}),
+                         {"01":["a","b"],"02":["d","e"]})
         self.assertEqual(allocate(["01","02"], list("abc"), {"02":["a","b"]}), {"02":["a","b"]})
         with self.assertRaises(ValueError):
             service("../bad")

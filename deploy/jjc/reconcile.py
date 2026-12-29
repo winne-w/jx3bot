@@ -14,7 +14,7 @@ IMAGE = "jx3bot"
 LOCAL = "http://127.0.0.1:7890"
 
 
-def allocate(keys, nodes, previous):
+def allocate(keys, nodes, previous, healthy=None):
     free = list(dict.fromkeys(nodes))
     out = {}
     for key in keys:
@@ -23,6 +23,8 @@ def allocate(keys, nodes, previous):
             out[key] = pair
             for name in pair:
                 free.remove(name)
+    if healthy is not None:
+        free = [name for name in free if name in healthy]
     for key in keys:
         if key not in out and len(free) >= 2:
             out[key], free = free[:2], free[2:]
@@ -75,18 +77,34 @@ def resolve(host):
 def reconcile():
     os.umask(0o077)
     ROOT.mkdir(exist_ok=True)
-    keys = bot("""import config,json,pymongo,re
+    enabled, keys = bot("""import config,json,pymongo,re
 d=pymongo.MongoClient(config.MONGO_URI,serverSelectionTimeoutMS=3000).get_default_database().tuilan_rosters.find_one({"_id":"main"})
 assert d and d.get("independent")
-print(json.dumps([a["id"] for a in d["accounts"] if a["id"] in d.get("sealed",{}) and re.fullmatch("[0-9]{2,32}",a["id"])]))""")
+keys=[a["id"] for a in d["accounts"] if a["id"] in d.get("sealed",{}) and re.fullmatch("[0-9]{2,32}",a["id"])]
+print(json.dumps([int(config.JJC_SYNC_WORKER_COUNT)>0, keys]))""")
+    compose = ROOT/"compose.json"
+    cmd = ["docker","compose","-p","jjc-pools","-f",str(compose)]
+    if not enabled:
+        if compose.exists():
+            subprocess.run(cmd+["down","--remove-orphans"],check=True,stdin=subprocess.DEVNULL)
+        return
     with open("/etc/clash/config.yaml") as f:
-        nodes, dns = bot("""import yaml,json,sys
+        nodes, dns, secret = bot("""import yaml,json,sys
 x=yaml.safe_load(sys.stdin)
-print(json.dumps([{p["name"]:p for p in x["proxies"] if p.get("type")=="ss"},x["dns"]]))""", f)
+print(json.dumps([{p["name"]:p for p in x["proxies"] if p.get("type")=="ss"},x["dns"],x.get("secret","")]))""", f)
     state = ROOT/"bindings.json"
     old = json.loads(state.read_text()) if state.exists() else {}
     preference = ["日本 03 深港","日本 04 深港","台湾 04 深港","台湾 06 深港"]
-    pairs = allocate(keys, [n for n in preference if n in nodes]+list(nodes), old)
+    order = [n for n in preference if n in nodes]+list(nodes)
+    pairs = allocate(keys, order, old, set())
+    if len(pairs) < len(keys):
+        from urllib.request import Request, ProxyHandler, build_opener
+        req = Request("http://127.0.0.1:9090/proxies", headers={"Authorization":"Bearer "+str(secret)})
+        with build_opener(ProxyHandler({})).open(req,timeout=4) as response:
+            live = json.load(response)["proxies"]
+        healthy = {n for n,v in live.items() if v.get("alive") and v.get("history")
+                   and v["history"][-1]["delay"] > 0}
+        pairs = allocate(keys, order, old, healthy)
     services = {}
     resolved = {}
     for key,pair in pairs.items():
@@ -112,13 +130,11 @@ print(json.dumps([{p["name"]:p for p in x["proxies"] if p.get("type")=="ss"},x["
         if not path.exists() or json.loads(path.read_text()) != config:
             atomic(path,config)
     atomic(state,pairs)
-    compose = ROOT/"compose.json"
     atomic(compose, {"services":services,"networks":{"default":{"external":True,"name":"jx3bot_default"}}})
-    cmd = ["docker","compose","-p","jjc-pools","-f",str(compose)]
     if services:
-        subprocess.run(cmd+["up","-d","--remove-orphans","--pull","never"],check=True)
+        subprocess.run(cmd+["up","-d","--remove-orphans","--pull","never"],check=True,stdin=subprocess.DEVNULL)
     else:
-        subprocess.run(cmd+["down","--remove-orphans"],check=True)
+        subprocess.run(cmd+["down","--remove-orphans"],check=True,stdin=subprocess.DEVNULL)
     if len(pairs) < len(keys):
         sys.exit("Insufficient independent nodes")
 
