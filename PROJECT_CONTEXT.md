@@ -1,5 +1,9 @@
 # PROJECT_CONTEXT.md
 
+## 竞技账号独立运行（2026-12-29）
+
+7dd9b2a 已部署。01 已从 Bot 全局 TICKET 一次性加密迁移，02 保留原密文，两个账号版本 1 均已通过受保护历史接口检查并启用。清单 revision 5。四个 Bot Worker 在角色边界重新分配，按版本校验每次请求。外部 CLI 仍走全局入口。仅明确过期后更换票据且验证成功才自动恢复，手动禁用优先。告警走 status_monitor 管理员私聊，实际送达取决于 QQ。操作见 docs/references/runbook.md。
+
 ## 排行榜个人指标 SK01 变更恢复（2026-12-29）
 
 JJC_ROLE_IDENTITY_RECOVERY_ENABLED 与 JJC_SK01_RECOVERY_ENABLED 同时开启才允许个人指标轮换。默认关闭后一个。普通精确本地匹配与 identity_only 共享当前指标、双历史、回放、复核指标的五次总预算。只改 SK01 与观测字段，归档和事件语义见数据库设计。显式 SK01、旧标识失效、多重身份变化均不自动轮换。后台同步、近期对局、CLI 和榜单统计无新增迁移权限。运行与补记见 docs/references/runbook.md。

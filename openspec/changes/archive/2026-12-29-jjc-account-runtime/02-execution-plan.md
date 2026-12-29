@@ -2,6 +2,7 @@
 ## Purpose / Big Picture
 让已存配置经真实验证后独立同步，支持故障通知与安全恢复。
 ## Progress
+2026-12-29 执行获批。208bc83 完成实现，7dd9b2a 完成审查修订。双版本测试及隔离冒烟通过，生产完成迁移、验证和启用。
 已确认方案。基线 c184940，PR #55 尚未合并。线上清单 revision 2，01 legacy，02 disabled 版本 1。
 ## Context and Orientation
 jjc_private_admin、jjc_profile_vault、tuilan_request、jjc_sync_worker_runtime、jjc_match_data_sync、status_monitor 与 Mongo 清单。
@@ -16,6 +17,7 @@ jjc_private_admin、jjc_profile_vault、tuilan_request、jjc_sync_worker_runtime
 ## Decision Log
 全局与独立账号分离采用一次性迁移。四个槽位为现有上限。
 ## Surprises & Discoveries
+同客户端缺少票据返回 403 和业务码 -700，带票据返回成功列表，使用该只读请求验证。普通 401 不触发自动恢复。
 现有配置未列出明确的会话自查端点，需先查明受保护的现有只读操作。
 ## Outcomes & Retrospective
-待记录。
+线上 01、02 均已验证。密钥与密文保留，旧配置文件校验无变化。未通过真实故障验证通知送达，后续观察管理员收件情况。
