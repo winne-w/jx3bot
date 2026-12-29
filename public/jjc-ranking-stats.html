@@ -697,7 +697,7 @@
 
         .ranking-row {
             display: grid;
-            grid-template-columns: 72px minmax(180px, 1.5fr) minmax(90px, 0.7fr) minmax(100px, 0.8fr) minmax(90px, 0.6fr) minmax(160px, 1fr);
+            grid-template-columns: clamp(44px, 5vw, 72px) minmax(0, 1.6fr) minmax(0, 1fr) minmax(64px, 0.7fr) minmax(0, 1.4fr);
             gap: 10px;
             align-items: center;
             padding: 10px 12px;
@@ -713,10 +713,6 @@
             color: var(--muted);
             background: var(--jx3-surface-alt);
             font-weight: 700;
-        }
-
-        .ranking-row-list {
-            grid-template-columns: 72px minmax(220px, 1.6fr) minmax(180px, 1fr) minmax(90px, 0.7fr) minmax(220px, 1.4fr);
         }
 
         .ranking-row-list .ranking-kungfu-cell {
@@ -818,17 +814,6 @@
 
         .ranking-name-btn:hover {
             color: var(--accent);
-        }
-
-        @media (max-width: 860px) {
-            .ranking-row {
-                grid-template-columns: 54px 1fr 78px;
-            }
-            .ranking-row > span:nth-child(3),
-            .ranking-row > span:nth-child(4),
-            .ranking-row > span:nth-child(6) {
-                display: none;
-            }
         }
 
         .modal-overlay {
@@ -5007,6 +4992,7 @@
             setInnerView(button.dataset.view || "distribution");
         });
     </script>
+    <script src="jjc-desktop.js"></script>
     <script src="jjc-mobile.js"></script>
 </body>
 </html>
