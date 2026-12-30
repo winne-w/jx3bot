@@ -6,6 +6,7 @@ import time
 from urllib.parse import urlsplit
 
 import httpx
+from nonebot import logger
 
 from src.services.jx3.jjc_pause import blocked, describe, diagnostic, network_failure
 
@@ -22,28 +23,68 @@ LABELS = {"expired": "授权过期", "auth_required": "账号授权异常",
           "paused": "全局暂停中", "changed": "配置已变化", "online": "授权已验证"}
 
 
+_ENDPOINTS = {
+    "/3c/mine/match/history", "/3c/mine/match/detail", "/3c/mine/match/replay",
+    "/mine/match/person-history", "/role/indicator",
+}
+
+
+class _Response(dict):
+    """Keep transport facts separate from upstream JSON and credentials."""
+
+    def __init__(self, body, http, kind):
+        super().__init__(body)
+        self.http = http
+        self.kind = kind
+
+
+def _diagnose(data, url, started, account, worker, reason):
+    info = diagnostic(data)
+    path = urlsplit(url).path
+    endpoint = path if path in _ENDPOINTS else "other"
+    elapsed = int((time.monotonic() - started) * 1000)
+    if isinstance(data, _Response):
+        info["http"] = data.http
+        kind = data.kind
+    else:
+        kind = "Unknown"
+    info.update(kind=kind, endpoint=endpoint, elapsed_ms=elapsed, worker=worker)
+    logger.warning(
+        f"JJC 推栏请求异常 account={account} worker={worker} endpoint={endpoint} "
+        f"elapsed_ms={elapsed} http={info['http'] or '-'} code={info['code']} "
+        f"kind={kind} reason={reason}"
+    )
+    return info
+
+
 def request(profile, url, params):
     target = urlsplit(url)
     if (target.scheme, target.netloc) != ("https", "m.pvp.xoyo.com"):
-        return {"error": "forbidden"}
+        return _Response({"error": "forbidden"}, None, "RejectedTarget")
     headers, raw = build_tuilan_request(params, profile=profile)
     try:
         with httpx.Client(verify=True, timeout=20, headers=headers, follow_redirects=False) as client:
             response = client.post(url, content=raw.encode("utf-8"))
+            status = response.status_code
             try:
                 result = response.json()
             except ValueError:
-                result = {}
-            if not isinstance(result, dict):
-                result = {}
-            if response.status_code != 200:
-                result["status_code"] = response.status_code
-                result["error"] = "http_failure"
+                result, kind = {}, "InvalidJSON"
+            else:
+                if not isinstance(result, dict):
+                    result, kind = {}, "UnexpectedJSON"
+                else:
+                    kind = "Business" if result else "EmptyObject"
+            if status != 200:
+                result.update(status_code=status, error="http_failure")
+                kind = "HTTPStatus"
             if result:
-                result["_http"] = response.status_code
-            return result or {"error": "network_error"}
-    except (httpx.HTTPError, OSError, ValueError):
-        return {"error": "network_error"}
+                result["_http"] = status
+            return _Response(result or {"error": "network_error"}, status, kind)
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        kind = next((cls.__name__ for cls in type(exc).__mro__
+                     if cls.__module__ in ("httpx", "httpx._exceptions", "builtins")), "TransportError")
+        return _Response({"error": "network_error"}, None, kind)
 
 
 def failure(data):
@@ -81,16 +122,21 @@ def category(data):
     return status
 
 
-def probe(db, profile, info=None):
+def probe(db, profile, info=None, key="01"):
     role = db.jjc_sync_identity_queue.find_one(
         {"global_role_id": {"$regex": "^SK01-"}, "last_synced_at": {"$gt": 0}},
         {"global_role_id": 1}, max_time_ms=4000)
     if not role:
         return "manual_required"
+    started = time.monotonic()
     data = request(profile, HISTORY, {"global_role_id": role["global_role_id"], "size": 1, "cursor": 0})
+    if accepted(data):
+        return "online"
+    reason = category(data) or "manual_required"
+    facts = _diagnose(data, HISTORY, started, key, "probe", reason)
     if info is not None:
-        info.update(diagnostic(data))
-    return "online" if accepted(data) else category(data) or "manual_required"
+        info.update(facts)
+    return reason
 
 
 def initial_profile():
@@ -202,7 +248,7 @@ def process_probe(db, key):
     elif (doc and doc.get("external") and key in _settings(doc)
           and doc.get("profiles", {}).get(key) == job["version"]):
         try:
-            status = probe(db, open_profile(doc, key), info)
+            status = probe(db, open_profile(doc, key), info, key)
         except ValueError:
             status = "manual_required"
     jobs.update_one({"_id": key, "nonce": job["nonce"]},
@@ -218,7 +264,7 @@ def check(db, doc, key):
     info = {}
     try:
         status = (remote_probe(db, key, version, info) if doc.get("external")
-                  else probe(db, open_profile(doc, key), info))
+                  else probe(db, open_profile(doc, key), info, key))
     except ValueError:
         return "配置不可读，请检查密钥。"
     if status in ("paused", "changed"):
@@ -258,6 +304,7 @@ class Session:
                     or self.db.jjc_sync_state.find_one({"key": "global", "paused": True})):
                 self.stop = "changed"
         if not self.stop:
+            started = time.monotonic()
             result = request(self.profile, url, params)
             self.stop = category(result)
             if not self.stop:
@@ -270,11 +317,12 @@ class Session:
                             {"_id": "main", "holds." + name: old, "profiles." + self.key: self.version},
                             {"$unset": {"holds." + name: ""}})
                 return result
+            info = _diagnose(result, url, started, self.key, self.wid or "shared", self.stop)
             if self.wid and self.stop == "network_error":
-                network_failure(self.db, current, self.wid, diagnostic(result))
+                network_failure(self.db, current, self.wid, info)
             else:
-                record_failure(self.db, self.doc, self.key, self.stop, diagnostic(result))
-        return {"error": "auth interrupted: " + self.stop, "code": 401}
+                record_failure(self.db, self.doc, self.key, self.stop, info)
+        return {"error": "sync interrupted: " + self.stop}
 
     def heartbeat(self, outcome):
         if self.stop or outcome.get("paused"):
