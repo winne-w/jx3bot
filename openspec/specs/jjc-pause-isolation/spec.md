@@ -1,7 +1,7 @@
 # jjc-pause-isolation Specification
 
 ## Purpose
-TBD - created by archiving change jjc-pause-isolation. Update Purpose after archive.
+独立同步池按 Worker、账号和全局范围隔离故障，支持管理员私聊定向恢复并保留上游保护。确保单个会话明确失效时其余有效账号仍可按现有并发同步。
 ## Requirements
 ### Requirement: 按故障范围暂停
 独立池 SHALL 在补槽、领取和请求前尊重各层暂停，管理员恢复不得越过其它保护。
