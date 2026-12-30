@@ -1,0 +1,11 @@
+[Unit]
+Description=Reconcile JJC account services
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/sata6-1/jx3bot
+ExecStart=/usr/bin/python3 -B deploy/jjc/reconcile.py
+UMask=0077
+TimeoutStartSec=90

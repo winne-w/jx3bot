@@ -13,7 +13,7 @@ from nonebot.adapters.qq.event import FriendAuthor
 
 nonebot.init()
 plugin = nonebot.load_plugin("src.plugins.jjc_private_admin")
-assert plugin and len(plugin.matcher) == 8
+assert plugin and len(plugin.matcher) == 13
 mod = plugin.module
 
 
@@ -37,7 +37,7 @@ async def smoke():
                 assert service.call_count == finish.await_count == 2
                 assert finish.await_args.args == ("safe",)
                 service.reset_mock()
-    print("private-admin 8 commands, 2 adapters, 32 checks OK")
+    print("private-admin 13 commands, 2 adapters, 52 checks OK")
 
 
 async def ingress():
