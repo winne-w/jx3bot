@@ -28,11 +28,3 @@ def read_inputs(db, accounts):
         {"mode": "full", "heartbeat_at": {"$gte": now - 120}, "status": {"$ne": "stopped"}},
         maxTimeMS=2000)
     return state, list(docs), workers, now
-
-
-def update_agent(db, view, now, heartbeat):
-    if heartbeat:
-        db.tuilan_agent_health.update_one({"_id": "windows"},
-            {"$set": {"heartbeat": now, "summary": view}}, upsert=True)
-    agent = db.tuilan_agent_health.find_one({"_id": "windows"}, {"heartbeat": 1})
-    return agent and agent.get("heartbeat", 0)

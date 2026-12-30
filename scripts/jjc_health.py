@@ -7,7 +7,6 @@ import sys
 def main():
     parser = argparse.ArgumentParser()
     actions = parser.add_mutually_exclusive_group()
-    actions.add_argument("--heartbeat", action="store_true")
     actions.add_argument("--apply-roster", action="store_true",
                          help="apply administrator JSON from stdin")
     args = parser.parse_args()
@@ -21,7 +20,7 @@ def main():
             if args.apply_roster:
                 data = {"applied_revision": apply_roster(db, json.load(sys.stdin))}
             else:
-                data = read_health(db, args.heartbeat, legacy=bool(getattr(config, "TICKET", None)))
+                data = read_health(db, legacy=bool(getattr(config, "TICKET", None)))
     except ValueError:
         print("invalid roster or conflicting revision", file=sys.stderr)
         return 2
