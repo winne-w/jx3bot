@@ -1,5 +1,9 @@
 # PROJECT_CONTEXT.md
 
+## 同步暂停范围（2026-12-30）
+
+外置独立池按全局、账号、Worker 三层控制，生产清单 revision 11，01 V2 启用，02 V1 禁用。src/services/jx3/jjc_pause.py 管理 tuilan_rosters.main 的 holds 字段，账号键如 02，槽位键如 01_2。暂停独立于 enabled 和 verified。jjc_account_runtime.py 在任务调度和请求时检查并处理故障，scripts/jjc_pool.py 补槽前检查。管理员命令与恢复规则见 docs/references/runbook.md。
+
 ## 独立账号部署（2026-12-29，替代共享四槽）
 
 清单 revision 6 开启 external。Bot 根目录 .jjc-external 控制内嵌消费关闭，继续管理、派发与通知。scripts/jjc_pool.py 按账号执行验证和同步，01、02 各四个 Worker。deploy/jjc 负责容器、定时核对、独立网络和备用切换。部署与恢复见 docs/references/runbook.md。旧运行记录只说明当时状态。

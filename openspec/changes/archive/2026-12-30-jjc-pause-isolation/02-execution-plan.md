@@ -5,16 +5,16 @@
 - [x] 确认三级方案，核实生产 01 V2 在线四槽，02 V1 禁用。
 - [x] 确认执行计划，补充失败测试。
 - [x] 实现分层状态、管理命令、告警和诊断。
-- [ ] 回归、审查、备份、上线观察、归档和 PR。
+- [x] 回归、审查、备份、上线观察、归档，PR 随归档提交。
 
 ## Surprises & Discoveries
-scripts/jjc_pool.py 每两秒补齐已结束的任务，仅退出协程不能持久暂停。现有 expired 已隔离，forbidden 缺少证据判断具体范围。
+scripts/jjc_pool.py 每两秒补齐已结束的任务，仅退出协程不能持久暂停。remote_probe 的诊断参数保留旧调用兼容。现有 expired 已隔离，forbidden 缺少证据判断具体范围。
 
 ## Decision Log
 仅在独立池启用槽位策略。已确认同槽连续三次网络故障前两次退避 10、30 秒，第三次保持暂停至人工恢复，成功请求重置计数。明确过期沿用换票验证恢复，其他明确授权故障须管理员处理，范围不明的拒绝仍全局保护。
 
 ## Outcomes & Retrospective
-待验收。记录两账号请求变化、暂停范围、回滚条件，不使用真实故障注入。
+双版本各 168 项通过，已上线并恢复 01 四槽，02 禁用，详见 05-acceptance.md。
 
 ## Context and Orientation
 基于 #57 ac414e5。Mongo tuilan_rosters/main 保存账号版本和启用状态，jjc_sync_state 保存全局开关。Bot 接收管理私聊，独立容器每账号四槽共享凭据。
