@@ -2,13 +2,15 @@
 import re
 import time
 
+from src.services.jx3 import jjc_pause
+
 from src.infra.jjc_account_source import read_profile
 from src.infra.jjc_profile_vault import open_profile, seal
 from src.services.jx3.tuilan_account_service import _settings, read_health
 from src.storage.mongo_repos.jjc_private_admin_repo import change, database, totals
 from src.storage.mongo_repos.tuilan_account_repo import load_roster
 
-ACTIONS = ("列表", "新增", "查看", "配置", "检查", "启用", "禁用", "统计")
+ACTIONS = ("列表", "新增", "查看", "配置", "检查", "启用", "禁用", "统计") + jjc_pause.ACTIONS
 LABELS = {"disabled": "已禁用", "legacy": "原有同步配置", "idle": "空闲",
           "expired": "授权过期", "online": "在线", "stale": "心跳过期",
           "unconfigured": "未配置", "forbidden": "上游拒绝", "rate_limited": "限流",
@@ -118,6 +120,8 @@ def _summary(db, legacy, stats):
 
 
 def execute(db, action, key, legacy=False):
+    if action in jjc_pause.ACTIONS:
+        return jjc_pause.control(db if db is not None else database(), action, key)
     if action not in ACTIONS or (bool(key) if action in ("列表", "统计") else not ID.fullmatch(key)):
         return "请仅发送命令及所需数字编号，例如 /推栏账号查看 02。请勿发送凭据。"
     if db is None:
@@ -150,8 +154,12 @@ def execute(db, action, key, legacy=False):
         auth = "授权已验证" if verified else "授权未验证"
         health = roster.get("health", {}).get(key, {})
         detail = LABELS.get(health.get("status"), "")
+        if health.get("status") == "auth_required":
+            detail = "账号授权异常，请检查后重新启用。"
         if roster.get("resume", {}).get(key):
             detail = "授权暂停，换票验证后可恢复"
+        if key in roster.get("holds", {}):
+            detail += f" · 账号暂停 /推栏账号恢复 {key}"
         delivery = roster.get("delivery", {}).get(key, {})
         if delivery.get("sent") is False and delivery.get("version") == version:
             detail += " · 私聊告警发送失败"
