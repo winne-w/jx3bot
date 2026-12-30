@@ -40,6 +40,9 @@ class Runtime(_MongoTests):
             self.assertEqual(rt.eligible(original), ["01", "02"])
             self.assertEqual(rt.migrate(db), "already")
             asyncio.run(self.concurrent(db))
+            col.update_one({}, {"$set": {"external": True}})
+            asyncio.run(self.external(db))
+            col.update_one({}, {"$unset": {"external": ""}})
             rt.record_failure(db, original, "02", "expired")
             self.assertEqual(rt.eligible(col.find_one()), ["01"])
             self.assertFalse(db.jjc_sync_state.find_one()["paused"])
@@ -62,6 +65,32 @@ class Runtime(_MongoTests):
             self.assertIn("未验证", execute(db, "启用", "02"))
             rt.record_failure(db, col.find_one(), "01", "rate_limited")
             self.assertTrue(db.jjc_sync_state.find_one()["paused"])
+
+    async def external(self, db):
+        from src.utils.tuilan_request import account_request
+        seen = []
+
+        async def tick(**kwargs):
+            seen.append(account_request.get().key)
+            return {"idle": True}
+
+        with patch.object(rt, "database", return_value=db):
+            for key in ("02", "01"):
+                await asyncio.gather(*(rt.dispatch(tick, mode="full", worker_id=w)
+                                       for w in rt.slots(key)))
+            await rt.dispatch(tick, mode="full", worker_id="bot:legacy:1")
+            self.assertEqual(seen, ["02"]*4 + ["01"]*4)
+            with self.assertRaises(asyncio.CancelledError):
+                await rt.dispatch(tick, mode="full", worker_id="bot:pool:03:0")
+            task = asyncio.create_task(asyncio.to_thread(rt.remote_probe, db, "02", 1))
+            for _ in range(20):
+                if db.jjc_account_checks.find_one({"state":"waiting"}):
+                    break
+                await asyncio.sleep(.05)
+            rt.process_probe(db, "01")
+            self.assertFalse(task.done())
+            rt.process_probe(db, "02")
+            self.assertEqual(await asyncio.wait_for(task, 3), "online")
 
     async def concurrent(self, db):
         from src.utils.tuilan_request import tuilan_request

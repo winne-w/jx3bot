@@ -33,6 +33,8 @@ def protect_writes():
 
 def register(action):
     name = "推栏同步统计" if action == "统计" else "推栏账号" + action
+    if action.startswith("Worker"):
+        name = "推栏" + action
     matcher = on_command(name, priority=4, block=True)
 
     @matcher.handle()

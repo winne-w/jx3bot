@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import socket
+from pathlib import Path
 from typing import List
 
 import config as cfg
@@ -50,6 +51,17 @@ async def _run_dispatcher() -> None:
     )
 
 
+async def _monitor_accounts():
+    from src.services.jx3.jjc_account_runtime import database, load_roster, notify
+    while True:
+        try:
+            db = await asyncio.to_thread(database)
+            await notify(db, await asyncio.to_thread(load_roster, db) or {})
+        except Exception:
+            logger.warning("JJC notification poll failed")
+        await asyncio.sleep(5)
+
+
 async def start_jjc_sync_workers() -> None:
     global _TASKS
 
@@ -76,6 +88,10 @@ async def start_jjc_sync_workers() -> None:
         logger.info("Bot-managed JJC sync workers disabled")
         return
 
+    if (Path(__file__).resolve().parents[3] / ".jjc-external").is_file():
+        _TASKS = [asyncio.create_task(_monitor_accounts())]
+        logger.info("External JJC workers, Bot notifications only")
+        return
     _TASKS = [
         asyncio.create_task(_run_worker(_build_worker_id(index)))
         for index in range(worker_count)

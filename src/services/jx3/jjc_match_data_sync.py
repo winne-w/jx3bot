@@ -128,6 +128,16 @@ def _is_tuilan_auth_exception(payload: Any) -> bool:
     return any(cls.__name__ == "TuilanAuthError" for cls in type(payload).__mro__)
 
 
+def _session_stop():
+    from src.utils.tuilan_request import account_request
+    return getattr(account_request.get(), "stop", None)
+
+
+def _sync_interrupted(payload: Any) -> bool:
+    # Inspect adapters can discard the transport error when normalizing responses.
+    return bool(_session_stop()) or is_tuilan_auth_error(payload)
+
+
 def is_tuilan_auth_error(payload: Any) -> bool:
     """判断推栏响应或异常是否属于需要全局暂停的鉴权类错误。"""
     if _is_tuilan_auth_exception(payload):
@@ -144,6 +154,9 @@ def is_tuilan_auth_error(payload: Any) -> bool:
 
 
 def build_tuilan_auth_pause_reason(payload: Any, context: str = "") -> str:
+    stop = _session_stop()
+    if stop:
+        return f"推栏同步中断（{context}）: {stop}"
     message = _stringify_error_payload(payload).strip() or "unknown_auth_error"
     if len(message) > 180:
         message = message[:180] + "..."
@@ -1292,7 +1305,7 @@ class JjcMatchDataSyncService:
                 server=server,
             )
         except Exception as exc:
-            if is_tuilan_auth_error(exc):
+            if _sync_interrupted(exc):
                 raise JjcSyncGlobalPauseError(
                     build_tuilan_auth_pause_reason(str(exc), context="role-indicator")
                 )
@@ -1302,7 +1315,7 @@ class JjcMatchDataSyncService:
                 )
             )
             return None
-        if is_tuilan_auth_error(indicator_data):
+        if _sync_interrupted(indicator_data):
             raise JjcSyncGlobalPauseError(
                 build_tuilan_auth_pause_reason(indicator_data, context="role-indicator")
             )
@@ -1335,7 +1348,7 @@ class JjcMatchDataSyncService:
                     failure_code = None
                     if isinstance(failure, dict):
                         failure_code = _coerce_int(failure.get("code")) or _coerce_int(failure.get("status_code"))
-                    if failure_code != 429 and is_tuilan_auth_error(failure):
+                    if failure_code != 429 and _sync_interrupted(failure):
                         safe_failure = {"code": failure_code} if failure_code in (401, 403) else {"error": "upstream authentication rejected"}
                         raise JjcSyncGlobalPauseError(build_tuilan_auth_pause_reason(
                             safe_failure, context="role-recovery-" + str(recovery.get("upstream_endpoint") or "request"),
@@ -1641,7 +1654,7 @@ class JjcMatchDataSyncService:
             except JjcSyncGlobalPauseError as exc:
                 reason = exc.reason
                 logger.warning(
-                    f"JJC 同步身份补全触发全局暂停: server={server} name={name} reason={reason}"
+                    f"JJC 同步身份补全中断: server={server} name={name} reason={reason}"
                 )
                 await self._pause_for_global_auth_error(
                     identity_key,
@@ -1740,7 +1753,7 @@ class JjcMatchDataSyncService:
                     size=self._page_size,
                     cursor=cursor,
                 )
-                if is_tuilan_auth_error(payload):
+                if _sync_interrupted(payload):
                     raise JjcSyncGlobalPauseError(
                         build_tuilan_auth_pause_reason(payload, context="战局历史")
                     )
@@ -1845,7 +1858,7 @@ class JjcMatchDataSyncService:
         except JjcSyncGlobalPauseError as exc:
             reason = exc.reason
             logger.warning(
-                "JJC 同步触发全局暂停: server={} name={} reason={}".format(
+                "JJC 同步中断: server={} name={} reason={}".format(
                     server,
                     name,
                     reason,
@@ -1966,7 +1979,7 @@ class JjcMatchDataSyncService:
                 identity_hints=hints,
             )
         except Exception as exc:
-            if is_tuilan_auth_error(exc):
+            if _sync_interrupted(exc):
                 raise JjcSyncGlobalPauseError(
                     build_tuilan_auth_pause_reason(str(exc), context="角色身份补全")
                 )
@@ -1975,7 +1988,7 @@ class JjcMatchDataSyncService:
             )
             return {}
 
-        if is_tuilan_auth_error(identity):
+        if _sync_interrupted(identity):
             raise JjcSyncGlobalPauseError(
                 build_tuilan_auth_pause_reason(identity, context="角色身份补全")
             )
@@ -1986,7 +1999,7 @@ class JjcMatchDataSyncService:
             # packet. Sync continues to consume only identity facts and source.
             resolution = identity
             identity = resolution.get("identity")
-            if is_tuilan_auth_error(identity):
+            if _sync_interrupted(identity):
                 raise JjcSyncGlobalPauseError(
                     build_tuilan_auth_pause_reason(identity, context="角色身份补全")
                 )
@@ -2256,7 +2269,7 @@ class JjcMatchDataSyncService:
                 await renew_processing_context(force=attempt == 1)
                 await self._sleep_func()
                 payload = await self._inspect_service.get_match_detail(match_id=match_id)
-                if is_tuilan_auth_error(payload):
+                if _sync_interrupted(payload):
                     raise JjcSyncGlobalPauseError(
                         build_tuilan_auth_pause_reason(payload, context="对局详情")
                     )
@@ -2329,10 +2342,12 @@ class JjcMatchDataSyncService:
             except JjcSyncStaleLeaseError:
                 raise
             except Exception as exc:
-                if is_tuilan_auth_error(exc):
-                    raise JjcSyncGlobalPauseError(
-                        build_tuilan_auth_pause_reason(str(exc), context="对局详情")
+                if _sync_interrupted(exc):
+                    reason = build_tuilan_auth_pause_reason(str(exc), context="对局详情")
+                    await self._repo.release_match_detail_interrupted(
+                        match_id, reason=reason, lease_owner=lease_owner,
                     )
+                    raise JjcSyncGlobalPauseError(reason) from None
                 last_error = str(exc)
 
         marked = await self._repo.mark_match_detail_failed(
@@ -2430,14 +2445,14 @@ class JjcMatchDataSyncService:
                 if lease_renewer is not None:
                     await lease_renewer(False)
             except Exception as exc:
-                if is_tuilan_auth_error(exc):
+                if _sync_interrupted(exc):
                     raise JjcSyncGlobalPauseError(
                         build_tuilan_auth_pause_reason(str(exc), context="match-replay")
                     )
                 logger.warning(f"JJC replay 请求异常: match_id={match_id}")
                 return
 
-        if is_tuilan_auth_error(replay_data):
+        if _sync_interrupted(replay_data):
             raise JjcSyncGlobalPauseError(
                 build_tuilan_auth_pause_reason(replay_data, context="match-replay")
             )
@@ -2595,13 +2610,13 @@ class JjcMatchDataSyncService:
                     if lease_renewer is not None:
                         await lease_renewer(False)
                 except Exception as exc:
-                    if is_tuilan_auth_error(exc):
+                    if _sync_interrupted(exc):
                         raise JjcSyncGlobalPauseError(
                             build_tuilan_auth_pause_reason(str(exc), context="role-indicator")
                         )
                     continue
 
-                if is_tuilan_auth_error(indicator_data):
+                if _sync_interrupted(indicator_data):
                     raise JjcSyncGlobalPauseError(
                         build_tuilan_auth_pause_reason(indicator_data, context="role-indicator")
                     )
