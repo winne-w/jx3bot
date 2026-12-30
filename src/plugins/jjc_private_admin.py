@@ -7,11 +7,34 @@ from nonebot.adapters import Event
 from nonebot.params import CommandArg
 
 from src.infra.jjc_private_access import authorized
-from src.services.jx3.jjc_private_admin import ACTIONS, execute
+from src.infra.jjc_private_ingress import install
+from src.services.jx3.jjc_private_admin import ACTIONS, execute, save_message
+
+
+async def accept_profile(bot, event, fields):
+    if not authorized(event, config.ADMIN_QQ, getattr(config, "ADMIN_OPENIDS", ())):
+        return
+    try:
+        reply = await asyncio.to_thread(save_message, None, fields, bool(getattr(config, "TICKET", None)))
+    except Exception:
+        reply = "账号服务暂不可用，请先检查配置状态。"
+    await bot.send(event, reply)
+
+
+def protect_writes():
+    from nonebot.adapters.onebot.v11 import Bot as OneBot
+    install(OneBot, accept_profile)
+    try:
+        from nonebot.adapters.qq import Bot as QQBot
+    except ImportError:
+        return
+    install(QQBot, accept_profile)
 
 
 def register(action):
     name = "推栏同步统计" if action == "统计" else "推栏账号" + action
+    if action.startswith("Worker"):
+        name = "推栏" + action
     matcher = on_command(name, priority=4, block=True)
 
     @matcher.handle()
@@ -35,5 +58,6 @@ def register(action):
         await matcher.finish(reply)
 
 
+protect_writes()
 for operation in ACTIONS:
     register(operation)

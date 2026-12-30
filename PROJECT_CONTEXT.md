@@ -1,5 +1,21 @@
 # PROJECT_CONTEXT.md
 
+## 独立同步异常诊断（2026-12-30）
+
+当前清单 revision 14，01、02 均以 V2 启用，各四槽。jjc_account_runtime.py 以脱敏日志区分 HTTP 状态、业务码、传输及响应解析异常。jjc_match_data_sync.py 根据会话停止标志处理中断和租约，不再依赖合成的 401。排查步骤见 docs/references/runbook.md。
+
+## 同步暂停范围（2026-12-30）
+
+外置独立池按全局、账号、Worker 三层控制。src/services/jx3/jjc_pause.py 管理 tuilan_rosters.main 的 holds 字段，账号键如 02，槽位键如 01_2。暂停独立于 enabled 和 verified。jjc_account_runtime.py 在任务调度和请求时检查并处理故障，scripts/jjc_pool.py 补槽前检查。管理员命令与恢复规则见 docs/references/runbook.md。
+
+## 独立账号部署（2026-12-29，替代共享四槽）
+
+清单 revision 6 开启 external。Bot 根目录 .jjc-external 控制内嵌消费关闭，继续管理、派发与通知。scripts/jjc_pool.py 按账号执行验证和同步，01、02 各四个 Worker。deploy/jjc 负责容器、定时核对、独立网络和备用切换。部署与恢复见 docs/references/runbook.md。旧运行记录只说明当时状态。
+
+## 竞技账号独立运行（2026-12-29）
+
+7dd9b2a 已部署。01 已从 Bot 全局 TICKET 一次性加密迁移，02 保留原密文，两个账号版本 1 均已通过受保护历史接口检查并启用。清单 revision 5。四个 Bot Worker 在角色边界重新分配，按版本校验每次请求。外部 CLI 仍走全局入口。仅明确过期后更换票据且验证成功才自动恢复，手动禁用优先。告警走 status_monitor 管理员私聊，实际送达取决于 QQ。操作见 docs/references/runbook.md。
+
 ## 排行榜个人指标 SK01 变更恢复（2026-12-29）
 
 JJC_ROLE_IDENTITY_RECOVERY_ENABLED 与 JJC_SK01_RECOVERY_ENABLED 同时开启才允许个人指标轮换。默认关闭后一个。普通精确本地匹配与 identity_only 共享当前指标、双历史、回放、复核指标的五次总预算。只改 SK01 与观测字段，归档和事件语义见数据库设计。显式 SK01、旧标识失效、多重身份变化均不自动轮换。后台同步、近期对局、CLI 和榜单统计无新增迁移权限。运行与补记见 docs/references/runbook.md。
@@ -304,4 +320,6 @@ V2 bootstrap支持显式`omit_statistics=true`省略重复统计；旧contract=2
 监控读取 tuilan_rosters/main，未配置时保留 01、02 兼容视图。脚本支持动态 ID，运维方法见 docs/references/runbook.md。此版本只改变监控范围，不改变原有登录、出口、同步 Worker 或全局暂停规则。多账号实际同步未验收。
 
 ## 推栏私聊账号管理（2026-12-29）
-src/plugins/jjc_private_admin.py 接收 OneBot V11 私聊及 QQ 官方 C2C，按适配器校验管理身份。src/services/jx3/jjc_private_admin.py 处理清单变更。src/infra/jjc_account_source.py 限定服务器配置来源。无需 Windows 常驻进程，现有同步消费者仍沿用原单账号。详见 jjc-private-admin 变更和运行手册。
+首次配置需完整提交 ticket、deviceid、platform、ua，后续同一命令可只提交要修改的字段。按绑定版本合并，内容不变时保留版本，实际变更时撤销旧验证并清理健康状态。
+
+src/plugins/jjc_private_admin.py 接收 OneBot V11 私聊及 QQ 官方 C2C，按适配器校验管理身份。src/infra/jjc_private_ingress.py 在常规事件日志前拦截配置正文。src/services/jx3/jjc_private_admin.py 只允许管理员为已登记且禁用的独立账号直接保存配置。src/infra/jjc_profile_vault.py 使用持久化密钥加密后写入 MongoDB，兼容原有服务器文件读取。无需 Windows 常驻进程，现有同步消费者仍沿用原单账号。详见运行手册。

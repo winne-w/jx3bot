@@ -4,10 +4,13 @@ import json
 import datetime
 import warnings
 from collections import OrderedDict
+from contextvars import ContextVar
 import config as cfg
 
 from src.infra.http_client import HttpClient
 from src.utils.tuilan_auth_alert import maybe_notify_tuilan_auth_error
+
+account_request = ContextVar("jjc_account_request", default=None)
 
 # 忽略SSL警告
 warnings.filterwarnings('ignore', message='Unverified HTTPS request')
@@ -64,7 +67,7 @@ def calculate_xsk(data):
     return signature, json_str
 
 
-def build_tuilan_request(params=None):
+def build_tuilan_request(params=None, *, profile=None):
     """Share the existing signed headers/body between sync and async adapters."""
     # 构造请求数据
     data = OrderedDict()
@@ -104,7 +107,10 @@ def build_tuilan_request(params=None):
         "User-Agent": tuilan_user_agent,
         "X-Sk": x_sk
     }
-    if tuilan_cookie:
+    if profile is not None:
+        headers.update({"token": profile["ticket"], "deviceid": profile["deviceid"],
+                        "platform": profile["platform"], "User-Agent": profile["user_agent"]})
+    elif tuilan_cookie:
         headers["Cookie"] = tuilan_cookie
 
     return headers, raw_json
@@ -121,6 +127,9 @@ def tuilan_request(url, params=None):
     Returns:
         dict: 响应结果
     """
+    bound = account_request.get()
+    if bound is not None:
+        return bound(url, params)
     headers, raw_json = build_tuilan_request(params)
 
     # 发送请求
