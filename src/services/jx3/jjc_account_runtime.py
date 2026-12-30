@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from src.services.jx3.jjc_pause import blocked, describe, diagnostic, network_failure
+
 from src.infra.jjc_profile_vault import open_profile, seal
 from src.services.jx3.tuilan_account_service import _settings, classify
 from src.storage.mongo_repos.jjc_private_admin_repo import change, database
@@ -14,7 +16,8 @@ from src.storage.mongo_repos.tuilan_account_repo import load_roster
 from src.utils.tuilan_request import account_request, build_tuilan_request
 
 HISTORY = "https://m.pvp.xoyo.com/3c/mine/match/history"
-LABELS = {"expired": "授权过期", "forbidden": "访问被拒绝", "rate_limited": "请求受限",
+LABELS = {"expired": "授权过期", "auth_required": "账号授权异常",
+          "forbidden": "访问被拒绝", "rate_limited": "请求受限",
           "network_error": "网络或响应异常", "manual_required": "需要人工检查",
           "paused": "全局暂停中", "changed": "配置已变化", "online": "授权已验证"}
 
@@ -36,6 +39,8 @@ def request(profile, url, params):
             if response.status_code != 200:
                 result["status_code"] = response.status_code
                 result["error"] = "http_failure"
+            if result:
+                result["_http"] = response.status_code
             return result or {"error": "network_error"}
     except (httpx.HTTPError, OSError, ValueError):
         return {"error": "network_error"}
@@ -69,14 +74,23 @@ def accepted(data):
                 and str(data["data"][0].get("match_id", "")).isdigit())
 
 
-def probe(db, profile):
+def category(data):
+    status = failure(data)
+    if status == "manual_required" and str(data.get("status_code")) == "401":
+        return "auth_required"
+    return status
+
+
+def probe(db, profile, info=None):
     role = db.jjc_sync_identity_queue.find_one(
         {"global_role_id": {"$regex": "^SK01-"}, "last_synced_at": {"$gt": 0}},
         {"global_role_id": 1}, max_time_ms=4000)
     if not role:
         return "manual_required"
     data = request(profile, HISTORY, {"global_role_id": role["global_role_id"], "size": 1, "cursor": 0})
-    return "online" if accepted(data) else failure(data) or "manual_required"
+    if info is not None:
+        info.update(diagnostic(data))
+    return "online" if accepted(data) else category(data) or "manual_required"
 
 
 def initial_profile():
@@ -108,33 +122,47 @@ def migrate(db):
 
 def eligible(doc):
     return [k for k, enabled in _settings(doc).items() if enabled and k in doc.get("sealed", {})
-            and doc.get("profiles", {}).get(k) and
+            and k not in doc.get("holds", {}) and doc.get("profiles", {}).get(k) and
             doc["profiles"][k] == doc.get("verified", {}).get(k)]
 
 
-def record_failure(db, doc, key, status):
+def record_failure(db, doc, key, status, info=None):
     version = doc["profiles"][key]
-    if status in ("forbidden", "rate_limited", "manual_required"):
+    event = dict(info or {}, version=version, status=status, at=time.time())
+    global_stop = status in ("forbidden", "rate_limited", "manual_required")
+    if global_stop:
+        if not db.tuilan_rosters.find_one({"_id": "main", "profiles." + key: version}, {"_id": 1}):
+            return
         state = db.jjc_sync_state
         state.update_one({"key": "global"}, {"$setOnInsert": {"paused": False}}, upsert=True)
-        state.update_one({"key": "global", "paused": False}, {"$set": {
+        changed = state.update_one({"key": "global", "paused": False}, {"$set": {
             "paused": True, "reason": "推栏 " + key + " " + status, "updated_at": time.time()}})
     match = {"_id": "main", "profiles." + key: version,
              "accounts": {"$elemMatch": {"id": key, "enabled": True}}}
     fields = {"health." + key: {"version": version, "heartbeat": time.time(),
                                 "status": status, "enabled": True}}
+    fields["last_failure." + key] = event
     update = {"$set": fields}
-    if status == "expired":
+    if status in ("expired", "auth_required"):
         match["verified." + key] = version
-        fields.update({"accounts.$.enabled": False, "resume." + key: True})
+        fields["accounts.$.enabled"] = False
+        if status == "expired":
+            fields["resume." + key] = True
         update["$inc"] = {"revision": 1}
         update["$unset"] = {"verified." + key: ""}
-    if db.tuilan_rosters.update_one(match, update).matched_count:
+    matched = db.tuilan_rosters.update_one(match, update).matched_count
+    if global_stop:
+        if not changed.modified_count:
+            return
+        db.tuilan_rosters.update_one(
+            {"_id": "main", "profiles." + key: version},
+            {"$set": {"last_failure." + key: event, "pending." + key: event}})
+    elif matched:
         db.tuilan_rosters.update_one(
             {"_id": "main", "profiles." + key: version,
              "alerted." + key + "." + status: {"$ne": version}},
             {"$set": {"alerted." + key + "." + status: version,
-                      "pending." + key: {"version": version, "status": status}}})
+                      "pending." + key: event}})
 
 
 def slots(key):
@@ -143,7 +171,7 @@ def slots(key):
     return [f"bot:pool:{key}:{i}" for i in range(4)]
 
 
-def remote_probe(db, key, version):
+def remote_probe(db, key, version, info=None):
     nonce = uuid.uuid4().hex
     jobs = db.jjc_account_checks
     jobs.replace_one({"_id": key}, {"_id": key, "nonce": nonce, "version": version,
@@ -154,6 +182,8 @@ def remote_probe(db, key, version):
         if not job:
             return "changed"
         if job["state"] == "done":
+            if info is not None:
+                info.update(job.get("diagnostic", {}))
             return job["result"]
     return "network_error"
 
@@ -166,16 +196,17 @@ def process_probe(db, key):
         return
     doc = load_roster(db)
     status = "changed"
+    info = {}
     if db.jjc_sync_state.find_one({"key": "global", "paused": True}):
         status = "paused"
     elif (doc and doc.get("external") and key in _settings(doc)
           and doc.get("profiles", {}).get(key) == job["version"]):
         try:
-            status = probe(db, open_profile(doc, key))
+            status = probe(db, open_profile(doc, key), info)
         except ValueError:
             status = "manual_required"
     jobs.update_one({"_id": key, "nonce": job["nonce"]},
-                    {"$set": {"state": "done", "result": status}})
+                    {"$set": {"state": "done", "result": status, "diagnostic": info}})
 
 
 def check(db, doc, key):
@@ -184,15 +215,16 @@ def check(db, doc, key):
     version = doc.get("profiles", {}).get(key)
     if not version or key not in doc.get("sealed", {}):
         return "请先通过私聊保存完整配置。"
+    info = {}
     try:
-        status = (remote_probe(db, key, version) if doc.get("external")
-                  else probe(db, open_profile(doc, key)))
+        status = (remote_probe(db, key, version, info) if doc.get("external")
+                  else probe(db, open_profile(doc, key), info))
     except ValueError:
         return "配置不可读，请检查密钥。"
     if status in ("paused", "changed"):
         return LABELS[status]
     if status != "online":
-        record_failure(db, doc, key, status)
+        record_failure(db, doc, key, status, info)
         if not _settings(doc)[key]:
             change(db, doc, {"$inc": {"revision": 1}, "$unset": {"verified." + key: ""}})
         return LABELS[status] + "，未通过本次检查。"
@@ -209,7 +241,8 @@ def check(db, doc, key):
 
 
 class Session:
-    def __init__(self, db, doc, key):
+    def __init__(self, db, doc, key, wid=None):
+        self.wid = wid
         self.db, self.doc, self.key = db, doc, key
         self.profile = open_profile(doc, key)
         self.version = doc["profiles"][key]
@@ -220,16 +253,27 @@ class Session:
         if not self.stop:
             current = load_roster(self.db)
             if (not current.get("independent") or self.key not in eligible(current)
+                    or (self.wid and blocked(current, self.wid))
                     or current["profiles"][self.key] != self.version
                     or self.db.jjc_sync_state.find_one({"key": "global", "paused": True})):
                 self.stop = "changed"
         if not self.stop:
             result = request(self.profile, url, params)
-            self.stop = failure(result)
+            self.stop = category(result)
             if not self.stop:
                 self.requests += 1
+                if self.wid:
+                    name = self.key + "_" + self.wid.split(":")[-1]
+                    old = current.get("holds", {}).get(name)
+                    if old and "until" in old:
+                        self.db.tuilan_rosters.update_one(
+                            {"_id": "main", "holds." + name: old, "profiles." + self.key: self.version},
+                            {"$unset": {"holds." + name: ""}})
                 return result
-            record_failure(self.db, self.doc, self.key, self.stop)
+            if self.wid and self.stop == "network_error":
+                network_failure(self.db, current, self.wid, diagnostic(result))
+            else:
+                record_failure(self.db, self.doc, self.key, self.stop, diagnostic(result))
         return {"error": "auth interrupted: " + self.stop, "code": 401}
 
     def heartbeat(self, outcome):
@@ -256,7 +300,17 @@ async def notify(db, doc):
                 {"$unset": {"pending." + key: ""}}, projection={"_id": 1}):
             continue
         try:
-            message = f"推栏 {key} · 版本 {event['version']} · {LABELS[event['status']]}。请私聊 /推栏账号查看 {key}"
+            reason = event["status"]
+            if "_" in key:
+                account, slot = key.split("_")
+                hint = f"单槽暂停，检查网络后 /推栏Worker恢复 {account} {slot}"
+            elif reason in ("expired", "auth_required"):
+                hint = f"账号四槽已停，请私聊 /推栏账号查看 {key} 并重新验证"
+            elif reason == "network_error":
+                hint = f"请检查网络和 /推栏账号查看 {key}"
+            else:
+                hint = "全局暂停，确认上游恢复后 /jjc同步恢复"
+            message = f"推栏 {key} · 版本 {event['version']} · {LABELS[reason]} {describe(event)}。{hint}"
             sent = await send_alert(message)
         except Exception:
             sent = False
@@ -274,7 +328,8 @@ async def dispatch(tick, *, mode, worker_id):
         return {"idle": True}
     if owned:
         key = worker_id.split(":")[2]
-        if not doc.get("independent") or key not in eligible(doc) or worker_id not in slots(key):
+        if (not doc.get("independent") or key not in eligible(doc)
+                or worker_id not in slots(key) or blocked(doc, worker_id)):
             raise asyncio.CancelledError()
     if not doc.get("independent"):
         return await tick(mode=mode, worker_id=worker_id)
@@ -285,7 +340,7 @@ async def dispatch(tick, *, mode, worker_id):
             return {"idle": True}
         key = keys[int(worker_id.rsplit(":", 1)[1]) % len(keys)]
     try:
-        session = await asyncio.to_thread(Session, db, doc, key)
+        session = await asyncio.to_thread(Session, db, doc, key, worker_id if owned else None)
     except ValueError:
         await asyncio.to_thread(record_failure, db, doc, key, "manual_required")
         return {"idle": True}

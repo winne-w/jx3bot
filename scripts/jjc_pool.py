@@ -7,6 +7,7 @@ import config
 from src.infra.mongo import close_mongo, init_mongo
 from src.services.jx3.jjc_account_runtime import database, eligible, load_roster, process_probe, slots
 from src.services.jx3.jjc_sync_worker_runtime import _run_worker
+from src.services.jx3.jjc_pause import blocked
 
 
 async def run(key):
@@ -23,7 +24,7 @@ async def run(key):
                 await asyncio.to_thread(process_probe, db, key)
                 if key in eligible(doc):
                     for wid in ids:
-                        if wid not in workers or workers[wid].done():
+                        if not blocked(doc, wid) and (wid not in workers or workers[wid].done()):
                             workers[wid] = asyncio.create_task(_run_worker(wid))
             try:
                 await asyncio.wait_for(stop.wait(), 2)

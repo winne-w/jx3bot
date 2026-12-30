@@ -1641,7 +1641,7 @@ class JjcMatchDataSyncService:
             except JjcSyncGlobalPauseError as exc:
                 reason = exc.reason
                 logger.warning(
-                    f"JJC 同步身份补全触发全局暂停: server={server} name={name} reason={reason}"
+                    f"JJC 同步身份补全中断: server={server} name={name} reason={reason}"
                 )
                 await self._pause_for_global_auth_error(
                     identity_key,
@@ -1845,7 +1845,7 @@ class JjcMatchDataSyncService:
         except JjcSyncGlobalPauseError as exc:
             reason = exc.reason
             logger.warning(
-                "JJC 同步触发全局暂停: server={} name={} reason={}".format(
+                "JJC 同步中断: server={} name={} reason={}".format(
                     server,
                     name,
                     reason,
