@@ -1,3 +1,4 @@
+import time
 import unittest
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
@@ -7,6 +8,7 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from src.storage.mongo_repos.jjc_sync_repo import JjcSyncRepo
+from tests.test_jjc_sync_worker_queue import MemoryDb
 
 
 class FakeCollection:
@@ -334,24 +336,37 @@ class TestJjcSyncRepoRoleQueue(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(filter_doc["lease_expires_at"]["$gt"], 0)
 
     async def test_recover_expired_leases_updates_role_and_match(self) -> None:
-        db = FakeDb()
-        db.jjc_sync_role_queue.update_many.return_value = SimpleNamespace(modified_count=2)
-        db.jjc_sync_match_seen.update_many.return_value = SimpleNamespace(modified_count=3)
+        now = time.time()
+        expired = {"lease_owner": "worker", "lease_expires_at": now - 60}
+        active = {"lease_owner": "new", "lease_expires_at": now + 600}
+        roles = [
+            dict(expired, identity_key="role-a", status="syncing"),
+            dict(expired, identity_id=ObjectId(), status="syncing"),
+            dict(active, identity_key="role-b", status="syncing"),
+            dict(expired, identity_key="role-c", status="queued"),
+        ]
+        matches = [dict(expired, match_id=i, status="detail_syncing") for i in range(3)]
+        matches.extend([
+            dict(active, match_id=3, status="detail_syncing"),
+            dict(expired, match_id=4, status="discovered"),
+        ])
+        db = MemoryDb(roles=roles, matches=matches)
         repo = JjcSyncRepo(db=db)
-
-        recovered = await repo.recover_expired_leases()
-
-        self.assertEqual(recovered, 5)
-        role_filter = db.jjc_sync_role_queue.update_many.call_args.kwargs["filter"]
-        role_update = db.jjc_sync_role_queue.update_many.call_args.kwargs["update"]
-        self.assertEqual(role_filter["status"], "syncing")
-        self.assertEqual(role_update["$set"]["status"], "queued")
-        self.assertEqual(role_update["$set"]["interrupted_reason"], "lease_expired")
-        self.assertIn("queued_at", role_update["$set"])
-        match_filter = db.jjc_sync_match_seen.update_many.call_args.kwargs["filter"]
-        match_update = db.jjc_sync_match_seen.update_many.call_args.kwargs["update"]
-        self.assertEqual(match_filter["status"], "detail_syncing")
-        self.assertEqual(match_update["$set"]["status"], "discovered")
+        self.assertEqual(await repo.recover_expired_leases(), 5)
+        queue = db.jjc_sync_role_queue.docs
+        seen = db.jjc_sync_match_seen.docs
+        for role in queue[:2]:
+            self.assertEqual(role["status"], "queued")
+            self.assertGreaterEqual(role["queued_at"], now)
+            self.assertEqual(role["interrupted_reason"], "lease_expired")
+        for match in seen[:3]:
+            self.assertEqual(match["status"], "discovered")
+        for row in queue[:2] + seen[:3]:
+            self.assertIsNone(row["lease_owner"])
+            self.assertIsNone(row["lease_expires_at"])
+        self.assertEqual(queue[2:], roles[2:])
+        self.assertEqual(seen[3:], matches[3:])
+        self.assertEqual(await repo.recover_expired_leases(), 0)
 
     async def test_claim_next_roles_prefers_queued_roles_for_compatibility(self) -> None:
         db = FakeDb()
